@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+"""Build site/systems.json for the Multi-planet Systems Atlas.
+
+Downloads the NASA Exoplanet Archive Planetary Systems (PS) table through its
+TAP service, keeps hosts with at least two planets, and writes one record per
+system for the web page.
+
+Usage:
+    python scripts/build_systems.py                 # query the archive (TAP)
+    python scripts/build_systems.py --csv file.csv  # use a downloaded PS table
+
+Rules (same as the first version of the page):
+  * Each planet uses its default parameter set (default_flag = 1).
+  * A value missing there is filled from the most recent other solution for the
+    same planet (planetary values) or host (stellar values); flagged "other".
+  * Missing semi-major axis: Kepler's third law from period and stellar mass
+    ("kepler"; "kepler_m1" if stellar mass is missing and 1 Msun is assumed).
+  * Missing radius or mass: Chen & Kipping (2017) mean mass-radius relation
+    ("mr"). Mass is not estimated from radius for R above the giant break.
+  * Missing eccentricity is left missing; the page draws such orbits as circles.
+"""
+import argparse, io, json, re, sys, time, urllib.parse, urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+TAP = "https://exoplanetarchive.ipac.caltech.edu/TAP/sync"
+COLS = ("pl_name,hostname,default_flag,sy_snum,sy_pnum,discoverymethod,disc_year,disc_facility,soltype,"
+        "pl_controv_flag,pl_refname,pl_orbper,pl_orbpererr1,pl_orbpererr2,pl_orbsmax,pl_orbsmaxerr1,"
+        "pl_orbsmaxerr2,pl_rade,pl_radeerr1,pl_radeerr2,pl_bmasse,pl_bmasseerr1,pl_bmasseerr2,pl_bmassprov,"
+        "pl_orbeccen,pl_orbeccenerr1,pl_orbeccenerr2,pl_insol,pl_insolerr1,pl_insolerr2,pl_eqt,pl_eqterr1,"
+        "pl_eqterr2,ttv_flag,st_refname,st_spectype,st_teff,st_tefferr1,st_tefferr2,st_rad,st_raderr1,"
+        "st_raderr2,st_mass,st_masserr1,st_masserr2,st_met,st_meterr1,st_meterr2,st_metratio,st_logg,"
+        "st_loggerr1,st_loggerr2,sy_refname,rastr,ra,decstr,dec,sy_dist,sy_disterr1,sy_disterr2,sy_vmag,"
+        "sy_kmag,sy_gaiamag,rowupdate,pl_pubdate,releasedate")
+PLF = ["pl_orbper", "pl_orbsmax", "pl_rade", "pl_bmasse", "pl_orbeccen", "pl_insol", "pl_eqt"]
+STF = ["st_teff", "st_rad", "st_mass", "st_met", "st_logg"]
+SYS = ["sy_dist", "sy_disterr1", "sy_disterr2", "sy_vmag", "sy_kmag", "sy_gaiamag", "ra", "dec",
+       "rastr", "decstr", "st_metratio", "st_refname", "sy_refname"]
+
+
+def fetch_tap(retries=4):
+    q = f"select {COLS} from ps"
+    url = TAP + "?" + urllib.parse.urlencode({"query": q, "format": "csv"})
+    for i in range(retries):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "multiplanet-atlas/1.0 (GitHub Actions)"})
+            with urllib.request.urlopen(req, timeout=600) as r:
+                raw = r.read()
+            return pd.read_csv(io.BytesIO(raw), low_memory=False)
+        except Exception as e:  # network hiccup: wait and retry
+            print(f"TAP attempt {i + 1} failed: {e}", file=sys.stderr)
+            time.sleep(30 * (i + 1))
+    raise SystemExit("Could not download the PS table from the archive.")
+
+
+# Chen & Kipping (2017) mean relation, R and M in Earth units
+R1 = 2.04 ** 0.279
+R2 = R1 * (132 / 2.04) ** 0.589
+
+def m2r(M):
+    if M < 2.04: return M ** 0.279
+    if M < 132: return R1 * (M / 2.04) ** 0.589
+    return R2 * (M / 132) ** -0.044
+
+def r2m(R):
+    if R < R1: return R ** (1 / 0.279)
+    if R < R2: return 2.04 * (R / R1) ** (1 / 0.589)
+    return np.nan  # degenerate for giants
+
+
+def ref(s):
+    if not isinstance(s, str): return None
+    m = re.search(r"href=(\S+?)\s.*?>(.*?)</a>", s)
+    return [m.group(2).strip(), m.group(1)] if m else [re.sub("<.*?>", "", s).strip(), None]
+
+def v(x, nd=5):
+    if x is None or pd.isna(x): return None
+    return float(f"{float(x):.{nd}g}")
+
+def ve(r, c, nd=5):
+    a = v(r.get(c), nd)
+    if a is None: return None
+    return [a, v(r.get(c + "err1"), 3), v(r.get(c + "err2"), 3)]
+
+def txt(x):
+    return x if isinstance(x, str) and x.strip() else None
+
+
+def build(df):
+    df = df[df.hostname.notna() & df.pl_name.notna()].copy()
+    d = df[df.default_flag == 1]
+    cnt = d.groupby("hostname").pl_name.nunique()
+    hosts = cnt[cnt >= 2].index
+    D = d[d.hostname.isin(hosts)].drop_duplicates("pl_name").set_index("pl_name").copy()
+    allp = df[df.hostname.isin(hosts)].copy()
+    allp["_pub"] = pd.to_datetime(allp.pl_pubdate, errors="coerce")
+    allp = allp.sort_values("_pub", ascending=False)
+    src = {}
+
+    for c in PLF:
+        fill = allp.dropna(subset=[c]).groupby("pl_name").first()
+        for n in D.index[D[c].isna()]:
+            if n in fill.index:
+                for k in (c, c + "err1", c + "err2"):
+                    D.loc[n, k] = fill.loc[n, k]
+                if c == "pl_bmasse": D.loc[n, "pl_bmassprov"] = fill.loc[n, "pl_bmassprov"]
+                src[(n, c)] = "other"
+    for c in STF + ["st_spectype"]:
+        fill = allp.dropna(subset=[c]).groupby("hostname").first()
+        for n in D.index[D[c].isna()]:
+            h = D.loc[n, "hostname"]
+            if h in fill.index:
+                D.loc[n, c] = fill.loc[h, c]
+                for k in (c + "err1", c + "err2"):
+                    if k in D.columns: D.loc[n, k] = fill.loc[h, k]
+                src[(n, c)] = "other"
+    # one set of stellar/system values per host
+    for c in STF + [s + e for s in STF for e in ("err1", "err2")] + ["st_spectype"] + SYS:
+        if c in D.columns:
+            D[c] = D.groupby("hostname")[c].transform(lambda s: s.dropna().iloc[0] if s.notna().any() else np.nan)
+
+    for n in D.index[D.pl_orbsmax.isna()]:
+        P, M = D.loc[n, "pl_orbper"], D.loc[n, "st_mass"]
+        if pd.notna(P):
+            D.loc[n, "pl_orbsmax"] = ((M if pd.notna(M) else 1.0) * (P / 365.25) ** 2) ** (1 / 3)
+            src[(n, "pl_orbsmax")] = "kepler" if pd.notna(M) else "kepler_m1"
+    for n in D.index:
+        R, M = D.loc[n, "pl_rade"], D.loc[n, "pl_bmasse"]
+        if pd.isna(R) and pd.notna(M):
+            D.loc[n, "pl_rade"] = m2r(M); src[(n, "pl_rade")] = "mr"
+        elif pd.isna(M) and pd.notna(R) and pd.notna(r2m(R)):
+            D.loc[n, "pl_bmasse"] = r2m(R); src[(n, "pl_bmasse")] = "mr"
+
+    systems = []
+    for h, g in D.reset_index().groupby("hostname"):
+        r0 = g.iloc[0]
+        star = dict(name=h, teff=ve(r0, "st_teff"), rad=ve(r0, "st_rad"), mass=ve(r0, "st_mass"),
+                    met=ve(r0, "st_met"), metratio=txt(r0.st_metratio), logg=ve(r0, "st_logg"),
+                    spt=txt(r0.st_spectype), dist=ve(r0, "sy_dist"), vmag=v(r0.sy_vmag), kmag=v(r0.sy_kmag),
+                    gmag=v(r0.sy_gaiamag), ra=txt(r0.rastr), dec=txt(r0.decstr),
+                    snum=int(r0.sy_snum) if pd.notna(r0.sy_snum) else None,
+                    pnum=int(r0.sy_pnum) if pd.notna(r0.sy_pnum) else None,
+                    ref=ref(r0.st_refname), sysref=ref(r0.sy_refname),
+                    est=[c for c in STF if (r0.pl_name, c) in src])
+        pls = []
+        for _, r in g.iterrows():
+            n = r.pl_name
+            pls.append(dict(
+                name=n, per=ve(r, "pl_orbper"), a=ve(r, "pl_orbsmax"), r=ve(r, "pl_rade"), m=ve(r, "pl_bmasse"),
+                mprov=txt(r.pl_bmassprov), e=ve(r, "pl_orbeccen"), insol=ve(r, "pl_insol"), eqt=ve(r, "pl_eqt"),
+                method=txt(r.discoverymethod), year=int(r.disc_year) if pd.notna(r.disc_year) else None,
+                fac=txt(r.disc_facility), sol=txt(r.soltype),
+                ttv=int(r.ttv_flag) if pd.notna(r.ttv_flag) else 0,
+                controv=int(r.pl_controv_flag) if pd.notna(r.pl_controv_flag) else 0,
+                ref=ref(r.pl_refname), upd=txt(str(r.rowupdate)) if pd.notna(r.rowupdate) else None,
+                src={c.replace("pl_", ""): src[(n, c)] for c in PLF if (n, c) in src}))
+        pls.sort(key=lambda p: p["a"][0] if p["a"] else 1e9)
+        systems.append(dict(star=star, planets=pls))
+    return systems, len(df)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--csv", help="use a downloaded PS table instead of querying TAP")
+    ap.add_argument("--out", default="site/systems.json")
+    ap.add_argument("--min-fraction", type=float, default=0.8,
+                    help="refuse to write if fewer systems than this fraction of the current file")
+    a = ap.parse_args()
+
+    df = pd.read_csv(a.csv, comment="#", low_memory=False) if a.csv else fetch_tap()
+    systems, nrows = build(df)
+    nplan = sum(len(s["planets"]) for s in systems)
+    print(f"{nrows} rows -> {len(systems)} systems, {nplan} planets")
+
+    out = Path(a.out)
+    if out.exists():
+        old = json.loads(out.read_text())
+        old_n = len(old["systems"] if isinstance(old, dict) else old)
+        if len(systems) < a.min_fraction * old_n:
+            raise SystemExit(f"Only {len(systems)} systems vs {old_n} before; not overwriting.")
+        if isinstance(old, dict) and old.get("systems") == systems:
+            print("No change in the data."); return
+    payload = dict(updated=datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+                   source="NASA Exoplanet Archive, Planetary Systems (PS) table" + (" (TAP)" if not a.csv else " (CSV)"),
+                   rows=nrows, systems=systems)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(payload, separators=(",", ":"), allow_nan=False))
+    print(f"Wrote {out} ({out.stat().st_size / 1e6:.2f} MB)")
+
+
+if __name__ == "__main__":
+    main()
