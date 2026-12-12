@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Build site/systems.json for the Multi-planet Systems Atlas.
+"""Build site/systems.json for the Planetary Systems Atlas.
 
 Downloads the NASA Exoplanet Archive Planetary Systems (PS) table through its
-TAP service, keeps hosts with at least two planets, and writes one record per
+TAP service, keeps every host with at least one planet, and writes one record per
 system for the web page.
 
 Usage:
@@ -93,7 +93,7 @@ def build(df):
     df = df[df.hostname.notna() & df.pl_name.notna()].copy()
     d = df[df.default_flag == 1]
     cnt = d.groupby("hostname").pl_name.nunique()
-    hosts = cnt[cnt >= 2].index
+    hosts = cnt[cnt >= 1].index
     D = d[d.hostname.isin(hosts)].drop_duplicates("pl_name").set_index("pl_name").copy()
     allp = df[df.hostname.isin(hosts)].copy()
     allp["_pub"] = pd.to_datetime(allp.pl_pubdate, errors="coerce")

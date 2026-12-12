@@ -1,6 +1,6 @@
-# Multi-planet Systems Atlas
+# Planetary Systems Atlas
 
-An interactive atlas of every exoplanet host star with at least two planets in the
+An interactive atlas of every exoplanet host star in the
 [NASA Exoplanet Archive Planetary Systems (PS) table](https://exoplanetarchive.ipac.caltech.edu/cgi-bin/TblView/nph-tblView?app=ExoTbls&config=PS).
 
 For each system the page draws:
@@ -10,7 +10,9 @@ For each system the page draws:
   eccentricity with the star at the focus, and planet sizes to scale with each other. Planets move
   according to Kepler's equation.
 
-Click the star, a planet or an orbit to see its parameters. Search by host-star name, and link to a
+Click the star, a planet or an orbit to see its parameters. In the sidebar, hosts are labelled
+"binary", "triple" or "quadruple" from the number of stars in the system (`sy_snum`, which includes wide
+companions), and "e ≥ 0.1" if any of their planets has an eccentricity of at least 0.1; both can be filtered. Search by host-star name, and link to a
 system with `#<host name>`, for example `#TRAPPIST-1`.
 
 ## Automatic updates

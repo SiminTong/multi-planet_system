@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Multi-planet Systems Atlas</title>
-<meta name="claude:search" content="An interactive atlas of every multi-planet exoplanet system in a NASA Exoplanet Archive table. Search a host star by name to see its planets drawn to scale in a row and a top-down orbit diagram with eccentric orbits, animated with Kepler's equation. Click the star or any planet to read its stellar or planetary parameters. Dark, space-themed orrery and exoplanet explorer.">
+<title>Planetary Systems Atlas</title>
+<meta name="claude:search" content="An interactive atlas of every exoplanet host system in a NASA Exoplanet Archive table. Search a host star by name to see its planets drawn to scale in a row and a top-down orbit diagram with eccentric orbits, animated with Kepler's equation. Click the star or any planet to read its stellar or planetary parameters. Dark, space-themed orrery and exoplanet explorer.">
 <style>
 :root{--bg:#05070d;--panel:#0c111c;--panel2:#111827;--line:#1f2a3d;--txt:#dfe6f2;--mute:#8a97ad;--acc:#f3b33d;--acc2:#6fb7ff}
 *{box-sizing:border-box}
@@ -25,6 +25,7 @@ main{display:grid;grid-template-columns:260px 1fr 330px;height:calc(100% - 59px)
 .item:hover{background:#121a2a}.item.sel{background:#1a2438;box-shadow:inset 3px 0 0 var(--acc)}
 .item .n{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1}
 .mult{flex:none;align-self:center;font-size:10px;line-height:15px;padding:0 5px;border-radius:3px;background:#2a1d3a;color:#d9bbff;border:1px solid #4d3570}
+.mult.ecc{background:#3a2a0c;color:#ffcf6e;border-color:#6b4c14;margin-right:-4px}
 .mult.m3{background:#13302a;color:#8fe3c4;border-color:#22584a}.mult.m4{background:#3a1d22;color:#ffb3bd;border-color:#6a2f39}
 .item .c{color:var(--mute);font-variant-numeric:tabular-nums;font-size:12px;white-space:nowrap}
 .dots{display:inline-flex;gap:2px;align-items:center;margin-right:4px}
@@ -65,7 +66,7 @@ main{display:grid;grid-template-columns:260px 1fr 330px;height:calc(100% - 59px)
 </head>
 <body>
 <header>
-  <h1>Multi-planet Systems Atlas<small id="src">NASA Exoplanet Archive · Planetary Systems table · hosts with ≥ 2 planets</small></h1>
+  <h1>Planetary Systems Atlas<small id="src">NASA Exoplanet Archive · Planetary Systems table · all planet hosts</small></h1>
   <div class="search">
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#cfd8e8" stroke-width="2.4"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
     <input id="q" type="search" placeholder="Search host star (e.g. TRAPPIST-1, KOI-351, HD 10180)…" autocomplete="off">
@@ -96,7 +97,7 @@ main{display:grid;grid-template-columns:260px 1fr 330px;height:calc(100% - 59px)
 <div id="tip"></div>
 <script>
 fetch('systems.json',{cache:'no-cache'}).then(r=>r.json()).then(J=>{const DATA=Array.isArray(J)?J:J.systems;
-if(J.updated)document.querySelector('#src').textContent=`NASA Exoplanet Archive · Planetary Systems table · updated ${J.updated} · hosts with ≥ 2 planets`;
+if(J.updated)document.querySelector('#src').textContent=`NASA Exoplanet Archive · Planetary Systems table · updated ${J.updated} · all planet hosts`;
 const $=s=>document.querySelector(s), NS='http://www.w3.org/2000/svg';
 const el=(t,a={},p)=>{const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);if(p)p.appendChild(e);return e};
 const norm=s=>s.toLowerCase().replace(/[\s\-_.]/g,'');
@@ -106,7 +107,9 @@ $('#hstats').textContent=`${DATA.length.toLocaleString()} systems · ${DATA.redu
 
 /* ---------- state ---------- */
 let cur=null, sel=null, mode='lin', psz=1, playing=true, speed=1, labels=true, t0=performance.now(), simT=0, lastF=performance.now();
-let sortBy='name', minN=2, starF='any';
+let sortBy='name', minN=1, starF='any', eccOnly=false;
+const ECC=0.1, isEcc=p=>p.e&&p.e[0]!=null&&p.e[0]>=ECC, sysEcc=s=>s.planets.some(isEcc);
+const eccBadge=s=>{const ps=s.planets.filter(isEcc);return ps.length?`<span class="mult ecc" title="${ps.length} planet(s) with e ≥ ${ECC}: ${ps.map(p=>`${letter(p)} (e = ${fmt(p.e[0])})`).join(', ')}">e ≥ ${ECC}</span>`:''};
 const MULT={2:'binary',3:'triple',4:'quadruple'};
 const multName=n=>n>=2?(MULT[n]||`${n} stars`):'';
 const multBadge=s=>{const n=s.star.snum;return n>=2?`<span class="mult m${Math.min(n,4)}" title="${n} stars in this system (sy_snum); includes wide companions">${multName(n)}</span>`:''};
@@ -127,26 +130,28 @@ function kepler(M,e){let E=e<0.8?M:Math.PI;for(let i=0;i<30;i++){const d=(E-e*Ma
 /* ---------- list ---------- */
 const list=$('#list');
 list.innerHTML=`<div class="lctl">Sort <select id="sort"><option value="name">name</option><option value="n">no. planets</option><option value="dist">distance</option></select>
-  Min planets <select id="minn">${[2,3,4,5,6,7,8].map(n=>`<option>${n}</option>`).join('')}</select>
-  Stars <select id="starf"><option value="any">any</option><option value="1">single</option><option value="m">multiple</option><option value="2">binary</option><option value="3">triple</option><option value="4">quadruple+</option></select></div><div id="items"></div>`;
+  Min planets <select id="minn">${[1,2,3,4,5,6,7,8].map(n=>`<option>${n}</option>`).join('')}</select>
+  Stars <select id="starf"><option value="any">any</option><option value="1">single</option><option value="m">multiple</option><option value="2">binary</option><option value="3">triple</option><option value="4">quadruple+</option></select>
+  <label style="display:flex;align-items:center;gap:4px;cursor:pointer"><input type="checkbox" id="eccf" style="accent-color:#f3b33d;margin:0">any planet e ≥ 0.1</label></div><div id="items"></div>`;
 let filtered=[];
 function natural(a,b){return a.star.name.localeCompare(b.star.name,undefined,{numeric:true,sensitivity:'base'})}
 function renderList(){
   const q=norm($('#q').value);
   const sn=s=>s.star.snum||1, okS=s=>starF==='any'||(starF==='m'?sn(s)>=2:starF==='4'?sn(s)>=4:sn(s)===+starF);
-  filtered=DATA.filter(s=>s.planets.length>=minN&&okS(s)&&(!q||s.key.includes(q)));
+  filtered=DATA.filter(s=>s.planets.length>=minN&&okS(s)&&(!eccOnly||sysEcc(s))&&(!q||s.key.includes(q)));
   if(q)filtered.sort((a,b)=>(b.key.startsWith(q)-a.key.startsWith(q))||(a.key===q?-1:b.key===q?1:0)||natural(a,b));
   else if(sortBy==='n')filtered.sort((a,b)=>b.planets.length-a.planets.length||natural(a,b));
   else if(sortBy==='dist')filtered.sort((a,b)=>((a.star.dist?.[0]??1e9)-(b.star.dist?.[0]??1e9)));
   else filtered.sort(natural);
   const box=$('#items');
-  box.innerHTML=filtered.length?filtered.map(s=>`<div class="item${s===cur?' sel':''}" data-i="${s.i}"><span class="n">${s.star.name}</span>${multBadge(s)}<span class="c"><span class="dots">${s.planets.slice(0,8).map(p=>`<i style="background:${PCOL[pclass(p)]}"></i>`).join('')}</span>${s.planets.length}</span></div>`).join('')
+  box.innerHTML=filtered.length?filtered.map(s=>`<div class="item${s===cur?' sel':''}" data-i="${s.i}"><span class="n">${s.star.name}</span>${eccBadge(s)}${multBadge(s)}<span class="c"><span class="dots">${s.planets.slice(0,8).map(p=>`<i style="background:${PCOL[pclass(p)]}"></i>`).join('')}</span>${s.planets.length}</span></div>`).join('')
     :`<div style="padding:14px;color:var(--mute)">No host star matches “${$('#q').value}”.</div>`;
 }
 $('#items').addEventListener('click',e=>{const it=e.target.closest('.item');if(it)show(DATA[+it.dataset.i])});
 $('#sort').onchange=e=>{sortBy=e.target.value;renderList()};
 $('#minn').onchange=e=>{minN=+e.target.value;renderList()};
 $('#starf').onchange=e=>{starF=e.target.value;renderList()};
+$('#eccf').onchange=e=>{eccOnly=e.target.checked;renderList()};
 $('#q').addEventListener('input',renderList);
 $('#q').addEventListener('keydown',e=>{if(e.key==='Enter'&&filtered[0])show(filtered[0])});
 
@@ -216,6 +221,8 @@ function drawOrbit(s){
   const W=orbit.clientWidth,H=orbit.clientHeight,cx=W/2,cy=H/2;
   starfield(orbit,W,H,hash(s.star.name),Math.round(W*H/2500));
   const ps=s.planets.filter(p=>p.a&&p.a[0]>0);
+  if(!ps.length){el('circle',{cx,cy,r:45,fill:'url(#glow)'},orbit);const sg=el('circle',{cx,cy,r:13,fill:'url(#starG)',filter:'url(#gran)'},orbit);bindHit(sg,{type:'star',s},s.star.name);
+    const t=el('text',{x:cx,y:cy+48,'text-anchor':'middle',fill:'#8a97ad','font-size':12},orbit);t.textContent='No orbital distance or period in the table, so no orbit can be drawn';O={};$('#legend').style.display='none';return}
   const Rview=Math.min(W,H)/2-34;
   const starPx=Math.max(7,Math.min(26,14*Math.sqrt(s.star.rad?.[0]||1)));
   const apo=ps.map(p=>p.a[0]*(1+ecc(p))), peri=ps.map(p=>p.a[0]*(1-ecc(p)));
@@ -270,6 +277,7 @@ function drawOrbit(s){
   place();
   // legend
   const cls=[...new Set(s.planets.map(pclass))];
+  $('#legend').style.display='';
   $('#legend').innerHTML=cls.map(c=>`<div><b style="background:${c==='giant'?'linear-gradient(#e7c79a,#b98a5c,#ecd2a6)':PCOL[c]}"></b>${PNAME[c]}</div>`).join('')+
    `<details style="margin-top:5px"><summary style="cursor:pointer">About this view</summary>Planets to scale with each other (1 R⊕ = ${kp.toFixed(2)} px); star not to scale here. Orbits: ellipses with the star at the focus; dashed = no eccentricity in table (circular assumed). Orientation (ω) is not in the table and is arbitrary. Positions animate with Kepler’s equation from each period; starting phases are arbitrary.</details>`;
 }
@@ -307,7 +315,7 @@ function info(){
     h=`<h2>${p.name}</h2><div class="sub">${p.sol}${p.controv?' <span class="tag">controversial</span>':''}</div>${chips}<table>
     ${row('Orbital period',vE(p.per,'days',5)+tag(sr.orbper))}
     ${row('Semi-major axis',vE(p.a,'AU',4)+tag(sr.orbsmax))}
-    ${row('Eccentricity',p.e?vE(p.e,'',3)+tag(sr.orbeccen):'— <span class="tag b">drawn as 0</span>')}
+    ${row('Eccentricity',p.e?vE(p.e,'',3)+tag(sr.orbeccen)+(isEcc(p)?' <span class="mult ecc">e ≥ 0.1</span>':''):'— <span class="tag b">drawn as 0</span>')}
     ${row('Radius',p.r?`${vE(p.r,'R⊕')}${tag(sr.rade)}<br><span class="err">${vE(rj,'R<sub>J</sub>')}</span>`:'—')}
     ${row(p.mprov==='Msini'?'Mass (M sin i)':'Mass',p.m?`${vE(p.m,'M⊕')}${tag(sr.bmasse)}<br><span class="err">${vE(mj,'M<sub>J</sub>')}</span>`:'—')}
     ${row('Insolation',vE(p.insol,'S⊕')+tag(sr.insol))}
