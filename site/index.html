@@ -80,7 +80,7 @@ main{display:grid;grid-template-columns:260px 1fr 330px;height:calc(100% - 59px)
 .plist button{background:#131c2e;border:1px solid #26344f;color:var(--txt);border-radius:12px;padding:2px 9px;font-size:12px;cursor:pointer}
 .plist button.on{border-color:var(--acc);color:var(--acc)}
 .note{font-size:11px;color:var(--mute);margin-top:14px;line-height:1.5}
-#tip{position:fixed;pointer-events:none;background:#0b1222;border:1px solid #2a3a58;border-radius:5px;padding:3px 7px;font-size:12px;display:none;z-index:10}
+#tip{position:fixed;pointer-events:none;background:#0b1222;border:1px solid #2a3a58;border-radius:5px;padding:3px 7px;font-size:12px;display:none;z-index:40;max-width:340px;white-space:pre-line}
 .hit{cursor:pointer}
 .empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--mute)}
 @media (max-width:1000px){main{grid-template-columns:1fr;grid-template-rows:200px 70vh auto;height:auto}#list{border-right:0;border-bottom:1px solid var(--line)}#info{border-left:0}}
@@ -490,8 +490,7 @@ function stats(L,only){const np=L.reduce((a,s)=>a+s.planets.length,0),multi=L.fi
 function near(e){const r=sky.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;let best=null,bd=64;
   for(const p of pts){const d=(p[0]-x)**2+(p[1]-y)**2;if(d<bd){bd=d;best=p}}return best}
 sky.addEventListener('mousemove',e=>{const p=near(e),t=$('#tip');if(p!==hover){hover=p;drawSky()}
-  if(p){const s=p[2];t.className='';t.style.display='block';t.style.left=e.clientX+12+'px';t.style.top=e.clientY+12+'px';
-    t.textContent=`${s.star.name} · ${s.planets.length} planet${s.planets.length>1?'s':''} · RA ${s.star.ra}, Dec ${s.star.dec}`;sky.style.cursor='pointer'}
+  if(p){const s=p[2];t.className='';t.style.display='block';t.textContent=`${s.star.name}\n${s.planets.length} planet${s.planets.length>1?'s':''} · RA ${s.star.ra} · Dec ${s.star.dec}`;t.style.left=Math.min(e.clientX+14,innerWidth-t.offsetWidth-8)+'px';t.style.top=Math.min(e.clientY+14,innerHeight-t.offsetHeight-8)+'px';sky.style.cursor='pointer'}
   else{t.style.display='none';sky.style.cursor='crosshair'}});
 sky.addEventListener('mouseleave',()=>{hover=null;$('#tip').style.display='none';drawSky()});
 sky.addEventListener('click',e=>{const p=hover||near(e);if(p){closeOv();show(p[2])}});
