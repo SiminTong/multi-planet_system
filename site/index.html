@@ -16,6 +16,23 @@ h1 small{display:block;font:400 11px/1.3 system-ui,sans-serif;letter-spacing:.02
 .search input{width:100%;padding:9px 12px 9px 34px;border-radius:8px;border:1px solid var(--line);background:#0a0f19;color:var(--txt);font-size:14px;outline:none}
 .search input:focus{border-color:var(--acc2)}
 .search svg{position:absolute;left:10px;top:10px;opacity:.6}
+.topbtn{background:#16233b;border:1px solid #2f4670;color:var(--txt);border-radius:8px;padding:8px 14px;font-size:13px;cursor:pointer;white-space:nowrap}
+.topbtn:hover,.topbtn:focus-visible{background:#20345a;border-color:var(--acc2);outline:none}
+#ov{position:fixed;inset:0;z-index:20;background:rgba(3,5,10,.86);backdrop-filter:blur(3px);display:none;padding:22px}
+#ov.open{display:flex}
+#ovp{margin:auto;width:min(1240px,100%);height:min(820px,100%);background:var(--panel);border:1px solid #23314b;border-radius:12px;display:flex;flex-direction:column;overflow:hidden}
+#ovh{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;padding:12px 16px;border-bottom:1px solid var(--line)}
+#ovh h2{margin:0;font:600 16px/1.2 "Oswald","Bebas Neue","Arial Narrow",sans-serif;letter-spacing:.12em;text-transform:uppercase;color:#cfd8e8}
+#ovh .lg select{background:#0a0f19;color:var(--txt);border:1px solid var(--line);border-radius:5px;padding:3px 4px;font-size:12px}
+#ovh label,#ovh .lg{font-size:12px;color:var(--mute)}
+#ovx{margin-left:auto;background:none;border:1px solid #2a3a58;color:var(--txt);border-radius:6px;width:30px;height:30px;font-size:17px;cursor:pointer}
+.ovstats{display:flex;flex-wrap:wrap;gap:6px 22px;padding:10px 16px;border-bottom:1px solid var(--line)}
+.ovstats div{font-size:12px;color:var(--mute)}.ovstats b{display:block;font-size:20px;color:var(--txt);font-variant-numeric:tabular-nums;font-weight:600}
+#skyw{flex:1;position:relative;min-height:260px}
+#sky{position:absolute;inset:0;width:100%;height:100%;cursor:crosshair}
+#skyleg{position:absolute;left:14px;bottom:10px;font-size:11px;color:var(--mute);display:flex;flex-wrap:wrap;gap:4px 12px;max-width:calc(100% - 28px)}
+#skyleg i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px;vertical-align:-1px}
+.ovnote{font-size:11px;color:var(--mute);padding:6px 16px 10px}
 .hstats{color:var(--mute);font-size:12px;margin-left:auto;white-space:nowrap}
 main{display:grid;grid-template-columns:260px 1fr 330px;height:calc(100% - 59px)}
 #list{border-right:1px solid var(--line);overflow:auto;background:var(--panel)}
@@ -76,6 +93,7 @@ main{display:grid;grid-template-columns:260px 1fr 330px;height:calc(100% - 59px)
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#cfd8e8" stroke-width="2.4"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
     <input id="q" type="search" placeholder="Search host star (e.g. TRAPPIST-1, KOI-351, HD 10180)…" autocomplete="off">
   </div>
+  <button class="topbtn" id="ovbtn" aria-haspopup="dialog">Overview · sky map</button>
   <div class="hstats" id="hstats"></div>
 </header>
 <main>
@@ -99,6 +117,17 @@ main{display:grid;grid-template-columns:260px 1fr 330px;height:calc(100% - 59px)
   </section>
   <aside id="info"><p style="color:#8a97ad">Loading 1,073 systems…</p></aside>
 </main>
+<div id="ov" role="dialog" aria-modal="true" aria-label="Overview: sky map of all planetary systems">
+ <div id="ovp">
+  <div id="ovh"><h2>Overview · host stars on the sky</h2>
+   <span class="lg">Colour by <select id="skyc"><option value="n">number of planets</option><option value="m">discovery method</option><option value="d">distance</option><option value="s">stars in system</option></select></span>
+   <label class="lg"><input type="checkbox" id="skyf" style="accent-color:#f3b33d;margin:0"> only systems matching the sidebar filters</label>
+   <button id="ovx" aria-label="Close overview">×</button></div>
+  <div class="ovstats" id="ovstats"></div>
+  <div id="skyw"><canvas id="sky"></canvas><div id="skyleg"></div></div>
+  <div class="ovnote">Mollweide projection in equatorial coordinates (J2000), centred on RA = 12h, RA increasing to the left (east). Solid curve: Galactic plane; dashed: ecliptic. Each dot is a host star at its RA and Dec from the table; hover for its name, click to open the system.</div>
+ </div>
+</div>
 <div id="tip"></div>
 <script>
 fetch('systems.json',{cache:'no-cache'}).then(r=>r.json()).then(J=>{const DATA=Array.isArray(J)?J:J.systems;
@@ -386,6 +415,94 @@ $('#lbl').onclick=()=>{labels=!labels;$('#lbl').classList.toggle('on',labels);dr
 orbit.addEventListener('click',()=>{select({type:'star',s:cur})});
 let rt;window.addEventListener('resize',()=>{clearTimeout(rt);rt=setTimeout(redraw,120)});
 window.addEventListener('hashchange',()=>{const s=byName[decodeURIComponent(location.hash.slice(1))];if(s&&s!==cur)show(s,true)});
+
+/* ---------- overview: sky map ---------- */
+{
+const D2R=Math.PI/180;
+const sexa=(str,h)=>{const m=str&&str.match(/^([+-]?)(\d+)[hd](\d+)m([\d.]+)s$/);if(!m)return null;const v=(+m[2]+m[3]/60+m[4]/3600)*(h?15:1);return m[1]==='-'?-v:v};
+DATA.forEach(s=>{const st=s.star;s.ra=st.radeg??sexa(st.ra,true);s.de=st.decdeg??sexa(st.dec,false)});
+const ov=$('#ov'),sky=$('#sky'),ctx=sky.getContext('2d');let pts=[],W=0,H=0,cx=0,cy=0,R=0,hover=null;
+function moll(ra,de){ // returns [x,y] in units where the ellipse is 2√2 x √2
+  const lam=-(ra-180)*D2R,phi=de*D2R;let th=phi;
+  if(Math.abs(Math.abs(phi)-Math.PI/2)<1e-9)th=phi;else for(let i=0;i<30;i++){const d=(2*th+Math.sin(2*th)-Math.PI*Math.sin(phi))/(2+2*Math.cos(2*th));th-=d;if(Math.abs(d)<1e-10)break}
+  return[cx+R*(2*Math.SQRT2/Math.PI)*lam*Math.cos(th),cy-R*Math.SQRT2*Math.sin(th)]}
+// Galactic -> equatorial (J2000) rotation
+const G=[[-0.0548755604,0.4941094279,-0.8676661490],[-0.8734370902,-0.4448296300,-0.1980763734],[-0.4838350155,0.7469822445,0.4559837762]];
+function gal2eq(l,b){const x=Math.cos(b*D2R)*Math.cos(l*D2R),y=Math.cos(b*D2R)*Math.sin(l*D2R),z=Math.sin(b*D2R);
+  const X=G[0][0]*x+G[1][0]*y+G[2][0]*z,Y=G[0][1]*x+G[1][1]*y+G[2][1]*z,Z=G[0][2]*x+G[1][2]*y+G[2][2]*z;
+  return[(Math.atan2(Y,X)/D2R+360)%360,Math.asin(Z)/D2R]}
+const ecl2eq=l=>{const e=23.4393*D2R,x=Math.cos(l*D2R),y=Math.sin(l*D2R);return[(Math.atan2(y*Math.cos(e),x)/D2R+360)%360,Math.asin(y*Math.sin(e))/D2R]};
+const METH=['Transit','Radial Velocity','Microlensing','Imaging','Transit Timing Variations','Eclipse Timing Variations','Astrometry','Orbital Brightness Modulation','Pulsar Timing','Other'];
+const MCOL={'Transit':'#6fb7ff','Radial Velocity':'#f3b33d','Microlensing':'#c58cff','Imaging':'#ff7b8a','Transit Timing Variations':'#7be0c3','Eclipse Timing Variations':'#a3e36b','Astrometry':'#ffffff','Orbital Brightness Modulation':'#ffa66b','Pulsar Timing':'#ff5ad1','Other':'#8a97ad'};
+const NCOL=[[1,'1 planet','#7f8da6'],[2,'2 planets','#6fb7ff'],[3,'3 planets','#7be0c3'],[4,'4 planets','#f3b33d'],[5,'5+ planets','#ff7b8a']];
+const SCOL=[[1,'single star','#7f8da6'],[2,'binary','#c58cff'],[3,'triple','#7be0c3'],[4,'quadruple+','#ff7b8a']];
+const DCOL=[[10,'< 10 pc','#ff7b8a'],[50,'10–50 pc','#f3b33d'],[200,'50–200 pc','#7be0c3'],[1000,'200–1000 pc','#6fb7ff'],[1e9,'> 1000 pc','#9b8cff']];
+const meth=s=>{const c={};s.planets.forEach(p=>c[p.method]=(c[p.method]||0)+1);const m=Object.keys(c).sort((a,b)=>c[b]-c[a])[0];return MCOL[m]?m:'Other'};
+function colour(s,by){const n=s.planets.length;
+  if(by==='m')return MCOL[meth(s)];
+  if(by==='s')return SCOL[Math.min(s.star.snum||1,4)-1][2];
+  if(by==='d'){const d=s.star.dist?.[0];if(d==null)return'#4a5568';return DCOL.find(x=>d<x[0])[2]}
+  return NCOL[Math.min(n,5)-1][2]}
+function legend(by){let items;
+  if(by==='m'){const used=new Set(DATA.map(meth));items=METH.filter(m=>used.has(m)).map(m=>[m,MCOL[m]])}
+  else if(by==='s')items=SCOL.map(x=>[x[1],x[2]]);else if(by==='d')items=[...DCOL.map(x=>[x[1],x[2]]),['no distance','#4a5568']];else items=NCOL.map(x=>[x[1],x[2]]);
+  $('#skyleg').innerHTML=items.map(([t,c])=>`<span><i style="background:${c}"></i>${t}</span>`).join('')}
+function drawSky(){
+  if(!ov.classList.contains('open')||!sky.clientWidth)return;
+  const dpr=devicePixelRatio||1;W=sky.clientWidth;H=sky.clientHeight;sky.width=W*dpr;sky.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);
+  R=Math.min((W-40)/(4*Math.SQRT2),(H-50)/(2*Math.SQRT2));cx=W/2;cy=H/2-8;
+  ctx.clearRect(0,0,W,H);
+  // sky background
+  ctx.save();ctx.beginPath();ctx.ellipse(cx,cy,2*Math.SQRT2*R,Math.SQRT2*R,0,0,2*Math.PI);
+  const g=ctx.createRadialGradient(cx,cy,0,cx,cy,2.9*R);g.addColorStop(0,'#0e1830');g.addColorStop(1,'#070b16');ctx.fillStyle=g;ctx.fill();ctx.clip();
+  // graticule
+  ctx.strokeStyle='#1f2d47';ctx.lineWidth=1;
+  for(let de=-60;de<=60;de+=30){ctx.beginPath();for(let ra=0;ra<=360;ra+=3){const[x,y]=moll(ra,de);ra?ctx.lineTo(x,y):ctx.moveTo(x,y)}ctx.stroke()}
+  for(let ra=0;ra<360;ra+=30){ctx.beginPath();for(let de=-90;de<=90;de+=3){const[x,y]=moll(ra===180?180.0001:ra,de);de>-90?ctx.lineTo(x,y):ctx.moveTo(x,y)}ctx.stroke()}
+  // galactic plane & ecliptic
+  const curve=(f,dash,col)=>{ctx.beginPath();ctx.setLineDash(dash);ctx.strokeStyle=col;ctx.lineWidth=1.4;let prev=null;
+    for(let t=0;t<=360;t+=1){const[ra,de]=f(t),[x,y]=moll(ra,de);if(prev&&Math.abs(x-prev)>R)ctx.moveTo(x,y);else t?ctx.lineTo(x,y):ctx.moveTo(x,y);prev=x}ctx.stroke();ctx.setLineDash([])};
+  curve(l=>gal2eq(l,0),[],'rgba(197,140,255,.55)');curve(ecl2eq,[5,5],'rgba(243,179,61,.45)');
+  // points
+  const by=$('#skyc').value,only=$('#skyf').checked,keep=only?new Set(filtered):null;
+  pts=[];
+  const order=[...DATA].sort((a,b)=>a.planets.length-b.planets.length);
+  for(const s of order){if(s.ra==null||s.de==null)continue;const on=!keep||keep.has(s);if(only&&!on)continue;
+    const[x,y]=moll(s.ra,s.de),r=1.3+Math.min(s.planets.length,6)*.55;
+    ctx.beginPath();ctx.arc(x,y,r,0,2*Math.PI);ctx.fillStyle=colour(s,by);ctx.globalAlpha=.85;ctx.fill();pts.push([x,y,s,r])}
+  ctx.globalAlpha=1;
+  if(cur&&cur.ra!=null){const[x,y]=moll(cur.ra,cur.de);ctx.beginPath();ctx.arc(x,y,7,0,2*Math.PI);ctx.strokeStyle='#fff';ctx.lineWidth=1.5;ctx.stroke()}
+  if(hover){const[x,y,,r]=hover;ctx.beginPath();ctx.arc(x,y,r+3,0,2*Math.PI);ctx.strokeStyle='#f3b33d';ctx.lineWidth=1.5;ctx.stroke()}
+  ctx.restore();
+  ctx.beginPath();ctx.ellipse(cx,cy,2*Math.SQRT2*R,Math.SQRT2*R,0,0,2*Math.PI);ctx.strokeStyle='#33476b';ctx.lineWidth=1.2;ctx.stroke();
+  // labels
+  ctx.fillStyle='#6f7d95';ctx.font='11px system-ui,sans-serif';ctx.textAlign='center';
+  for(let h=0;h<24;h+=2){if(h===12)continue;const[x,y]=moll(h*15===180?180:h*15,0);ctx.fillText(h+'h',x,y-4)}
+  ctx.fillText('12h',cx,cy-4);
+  ctx.textAlign='left';for(const de of[-60,-30,30,60]){const[x,y]=moll(359.9,de);ctx.fillText((de>0?'+':'')+de+'°',x+4,y+4)}
+  legend(by);
+  $('#ovstats').innerHTML=stats(only?filtered:DATA,only);
+}
+function stats(L,only){const np=L.reduce((a,s)=>a+s.planets.length,0),multi=L.filter(s=>s.planets.length>1).length,
+  bin=L.filter(s=>(s.star.snum||1)>1).length,ecc=L.filter(sysEcc).length,d=L.map(s=>s.star.dist?.[0]).filter(x=>x!=null).sort((a,b)=>a-b);
+  const it=[['Systems',L.length],['Planets',np],['Multi-planet systems',multi],['Multi-star systems',bin],['With a planet e ≥ 0.1',ecc],['Median distance',d.length?fmt(d[d.length>>1],2)+' pc':'—']];
+  return it.map(([k,v])=>`<div><b>${typeof v==='number'?v.toLocaleString():v}</b>${k}</div>`).join('')+(only?'<div style="align-self:end">(sidebar filters applied)</div>':'')}
+function near(e){const r=sky.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;let best=null,bd=64;
+  for(const p of pts){const d=(p[0]-x)**2+(p[1]-y)**2;if(d<bd){bd=d;best=p}}return best}
+sky.addEventListener('mousemove',e=>{const p=near(e),t=$('#tip');if(p!==hover){hover=p;drawSky()}
+  if(p){const s=p[2];t.className='';t.style.display='block';t.style.left=e.clientX+12+'px';t.style.top=e.clientY+12+'px';
+    t.textContent=`${s.star.name} · ${s.planets.length} planet${s.planets.length>1?'s':''} · RA ${s.star.ra}, Dec ${s.star.dec}`;sky.style.cursor='pointer'}
+  else{t.style.display='none';sky.style.cursor='crosshair'}});
+sky.addEventListener('mouseleave',()=>{hover=null;$('#tip').style.display='none';drawSky()});
+sky.addEventListener('click',e=>{const p=hover||near(e);if(p){closeOv();show(p[2])}});
+function openOv(){ov.classList.add('open');requestAnimationFrame(drawSky);$('#ovx').focus()}
+function closeOv(){ov.classList.remove('open');$('#tip').style.display='none';$('#ovbtn').focus()}
+$('#ovbtn').onclick=openOv;$('#ovx').onclick=closeOv;
+ov.addEventListener('click',e=>{if(e.target===ov)closeOv()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&ov.classList.contains('open'))closeOv()});
+$('#skyc').onchange=drawSky;$('#skyf').onchange=drawSky;
+window.addEventListener('resize',()=>{if(ov.classList.contains('open'))drawSky()});
+}
 renderList();
 const start=byName[decodeURIComponent(location.hash.slice(1))]||byName['TRAPPIST-1']||DATA[0];
 // default to log scale for very spread-out systems

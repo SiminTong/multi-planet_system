@@ -10,6 +10,10 @@ For each system the page draws:
   eccentricity with the star at the focus, and planet sizes to scale with each other. Planets move
   according to Kepler's equation.
 
+The **Overview · sky map** button shows every host star on an all-sky Mollweide map (equatorial
+coordinates), coloured by number of planets, discovery method, distance or number of stars, with summary
+counts; click a star there to open its system.
+
 Click the star, a planet or an orbit to see its parameters. In the sidebar, hosts are labelled
 "binary", "triple" or "quadruple" from the number of stars in the system (`sy_snum`, which includes wide
 companions), and "e ≥ 0.1" if any of their planets has an eccentricity of at least 0.1; both can be filtered. Search by host-star name, and link to a

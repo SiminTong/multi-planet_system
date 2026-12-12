@@ -141,6 +141,7 @@ def build(df):
                     met=ve(r0, "st_met"), metratio=txt(r0.st_metratio), logg=ve(r0, "st_logg"),
                     spt=txt(r0.st_spectype), dist=ve(r0, "sy_dist"), vmag=v(r0.sy_vmag), kmag=v(r0.sy_kmag),
                     gmag=v(r0.sy_gaiamag), ra=txt(r0.rastr), dec=txt(r0.decstr),
+                    radeg=v(r0.ra, 8), decdeg=v(r0.dec, 8),
                     snum=int(r0.sy_snum) if pd.notna(r0.sy_snum) else None,
                     pnum=int(r0.sy_pnum) if pd.notna(r0.sy_pnum) else None,
                     ref=ref(r0.st_refname), sysref=ref(r0.sy_refname),
