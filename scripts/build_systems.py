@@ -331,9 +331,10 @@ def add_close_binaries(systems, old):
 
     # ---- Gaia DR3 ----
     try:
-        import pyvo
         from astropy.table import Table
-        svc = pyvo.dal.TAPService("https://gea.esac.esa.int/tap-server/tap")
+        from astroquery.gaia import Gaia
+        import tempfile
+        Gaia.ROW_LIMIT = -1
         up = Table(dict(hid=np.arange(len(T), dtype=np.int32),
                         hra=np.array([float(t["star"]["radeg"]) for t in T]),
                         hdec=np.array([float(t["star"]["decdeg"]) for t in T]),
@@ -342,12 +343,9 @@ def add_close_binaries(systems, old):
              "FROM tap_upload.hosts AS h JOIN gaiadr3.gaia_source AS s ON 1=CONTAINS(POINT('ICRS', s.ra, s.dec), "
              "CIRCLE('ICRS', h.hra, h.hdec, 0.0166667)) "
              "WHERE (h.hg < -50 AND s.phot_g_mean_mag < 17) OR ABS(s.phot_g_mean_mag - h.hg) < 0.5")
-        job = svc.submit_job(q, uploads={"hosts": up}, maxrec=2000000)
-        job.run(); job.wait(phases=["COMPLETED", "ERROR", "ABORTED"], timeout=1800)
-        print("Gaia job phase:", job.phase)
-        if job.phase != "COMPLETED":
-            raise RuntimeError(f"job {job.phase}: {getattr(job, 'errorsummary', None)}")
-        cand = job.fetch_result().to_table().to_pandas()
+        vot = tempfile.NamedTemporaryFile(suffix=".xml", delete=False).name
+        up.write(vot, format="votable", overwrite=True)
+        cand = Gaia.launch_job_async(q, upload_resource=vot, upload_table_name="hosts").get_results().to_pandas()
         print("Gaia candidates:", len(cand))
         cand = cand.rename(columns={"hid": "q"}).merge(
             up.to_pandas().rename(columns={"hid": "q", "hra": "ra_t", "hdec": "dec_t"}), on="q")
@@ -362,8 +360,8 @@ def add_close_binaries(systems, old):
         print("Gaia matches:", len(cand), "flagged non-single:", len(ids))
         orb = pd.DataFrame()
         if ids:
-            orb = svc.run_sync("SELECT * FROM gaiadr3.nss_two_body_orbit WHERE source_id IN (" +
-                               ",".join(map(str, ids)) + ")", maxrec=200000).to_table().to_pandas()
+            orb = Gaia.launch_job_async("SELECT * FROM gaiadr3.nss_two_body_orbit WHERE source_id IN (" +
+                                        ",".join(map(str, ids)) + ")").get_results().to_pandas()
         print("Gaia NSS orbits:", len(orb), list(orb.columns)[:40])
         for c in orb.columns:
             if orb[c].dtype == object: orb[c] = orb[c].map(lambda x: x.decode() if isinstance(x, bytes) else x)
