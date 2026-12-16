@@ -14,6 +14,10 @@ The **Overview · sky map** button shows every host star on an all-sky Mollweide
 coordinates), coloured by number of planets, discovery method, distance or number of stars, with summary
 counts; click a star there to open its system.
 
+A **Colours** menu in the top bar switches between the default colours and a colour-blind-safe scheme
+(Paul Tol's "bright" palette, with ordered cividis-like scales on the sky map, and tilted orbits marked by
+line width and an angle label as well as colour). The choice is remembered in the browser.
+
 Click the star, a planet or an orbit to see its parameters. In the sidebar, hosts are labelled
 "binary", "triple" or "quadruple" from the number of stars in the system (`sy_snum`, which includes wide
 companions), "e ≥ 0.1" if any of their planets has an eccentricity of at least 0.1, and "inclined" if a planet's

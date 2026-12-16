@@ -50,6 +50,10 @@ main{display:grid;grid-template-columns:320px 1fr 330px;height:calc(100% - 59px)
 .mult.ecc{background:#3a2a0c;color:#ffcf6e;border-color:#6b4c14;margin-right:-4px}
 .mult.tilt{background:#3a1430;color:#ff9be6;border-color:#6e2a5e;margin-right:-4px}
 .mult.m3{background:#13302a;color:#8fe3c4;border-color:#22584a}.mult.m4{background:#3a1d22;color:#ffb3bd;border-color:#6a2f39}
+html[data-cs=tol] .mult,html[data-cs=tol] .mult.m3,html[data-cs=tol] .mult.m4{background:#12303a;color:#a6e3f5;border-color:#66CCEE}
+html[data-cs=tol] .mult.ecc{background:#34300f;color:#e6dc8a;border-color:#CCBB44}
+html[data-cs=tol] .mult.tilt{background:#3a1430;color:#f0a6d6;border-color:#AA3377}
+#csel{background:#0a0f19;color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:6px 6px;font-size:12px}
 .item .c{color:var(--mute);font-variant-numeric:tabular-nums;font-size:12px;white-space:nowrap}
 .dots{display:inline-flex;gap:2px;align-items:center;margin-right:4px}
 .dots i{display:inline-block;width:5px;height:5px;border-radius:50%;background:#6c7a92}
@@ -95,6 +99,7 @@ main{display:grid;grid-template-columns:320px 1fr 330px;height:calc(100% - 59px)
     <input id="q" type="search" placeholder="Search host star (e.g. TRAPPIST-1, KOI-351, HD 10180)…" autocomplete="off">
   </div>
   <button class="topbtn" id="ovbtn" aria-haspopup="dialog">Overview · sky map</button>
+  <label class="lg" style="font-size:12px;color:var(--mute)">Colours <select id="csel"><option value="def">default</option><option value="tol">colour-blind safe (Tol bright)</option></select></label>
   <div class="hstats" id="hstats"></div>
 </header>
 <main>
@@ -170,7 +175,24 @@ function rng(seed){let s=Math.floor(seed*1e9)||1;return()=>{s=Math.imul(s^(s>>>1
 function teffColor(T){if(!T)return'#ffd27a';const st=[[2500,'#ff7a3a'],[3500,'#ffa05a'],[4500,'#ffc47e'],[5500,'#ffe3a8'],[6500,'#fff4e0'],[8000,'#e6ecff'],[12000,'#bcd0ff']];
   for(let i=0;i<st.length-1;i++)if(T<st[i+1][0])return st[i][1];return st.at(-1)[1]}
 function pclass(p){const r=p.r?p.r[0]:null;if(r==null)return'unk';if(r<1.6)return'rock';if(r<4)return'subn';if(r<8)return'nep';return'giant'}
-const PCOL={rock:'#b49a82',subn:'#7cc3d6',nep:'#5d86e0',giant:'#dcb27e',unk:'#8a8f9a'};
+/* colour schemes: 'def' = original; 'tol' = Paul Tol "bright" (colour-blind safe), with
+   cividis-like ordered scales on the sky map and line width + angle labels for tilted orbits */
+const THEMES={
+ def:{pl:{rock:'#b49a82',subn:'#7cc3d6',nep:'#5d86e0',giant:'#dcb27e',unk:'#8a8f9a'},
+  bands:['#e7c79a','#c79a68','#efd6ad','#b98a5c','#e3c08f','#caa070','#ecd2a6'],
+  tilt:d=>d>=15?'#ff4d6d':'#ff6fd8',tiltW:()=>1.7,tiltLab:false,
+  M:{'Transit':'#6fb7ff','Radial Velocity':'#f3b33d','Microlensing':'#c58cff','Imaging':'#ff7b8a','Transit Timing Variations':'#7be0c3','Eclipse Timing Variations':'#a3e36b','Astrometry':'#ffffff','Orbital Brightness Modulation':'#ffa66b','Pulsar Timing':'#ff5ad1','Other':'#8a97ad'},
+  N:['#7f8da6','#6fb7ff','#7be0c3','#f3b33d','#ff7b8a'],S:['#7f8da6','#c58cff','#7be0c3','#ff7b8a'],
+  D:['#ff7b8a','#f3b33d','#7be0c3','#6fb7ff','#9b8cff'],noD:'#4a5568'},
+ tol:{pl:{rock:'#EE6677',subn:'#66CCEE',nep:'#4477AA',giant:'#CCBB44',unk:'#BBBBBB'},
+  bands:['#d9cc66','#b3a336','#e3d888','#a89a2e','#d4c55a','#b8a93d','#e0d47c'],
+  tilt:()=>'#EE6677',tiltW:d=>d>=15?3:1.9,tiltLab:true,
+  M:{'Transit':'#66CCEE','Radial Velocity':'#CCBB44','Microlensing':'#AA3377','Imaging':'#228833','Other':'#BBBBBB'},
+  N:['#575c6d','#7c7b78','#a59c74','#d3c164','#fee838'],S:['#575c6d','#66CCEE','#CCBB44','#EE6677'],
+  D:['#fee838','#d3c164','#a59c74','#7c7b78','#575c6d'],noD:'#2f3a52'}};
+let themeKey='def';try{const k=localStorage.getItem('atlas-theme');if(THEMES[k])themeKey=k}catch(e){}
+let TH=THEMES[themeKey];
+const PCOL={...TH.pl};
 const PNAME={rock:'Rocky  (R < 1.6 R⊕)',subn:'Sub-Neptune (1.6–4 R⊕)',nep:'Neptune-like (4–8 R⊕)',giant:'Giant (> 8 R⊕)',unk:'No radius in table'};
 const letter=p=>{const n=p.name, h=p.sys.star.name;return n.startsWith(h)?n.slice(h.length).trim()||n:n};
 const fmt=(x,d=3)=>{if(x==null)return'—';const a=Math.abs(x);if(a!==0&&(a<1e-3||a>=1e6))return x.toExponential(2);return(+x.toPrecision(d+1)).toLocaleString(undefined,{maximumFractionDigits:6})};
@@ -224,7 +246,7 @@ function defs(svg){
   el('stop',{offset:'0','stop-color':'#fff','stop-opacity':'.35'},g1);el('stop',{offset:'.45','stop-color':'#fff','stop-opacity':'0'},g1);
   el('stop',{offset:'.8','stop-color':'#000','stop-opacity':'.45'},g1);el('stop',{offset:'1','stop-color':'#000','stop-opacity':'.8'},g1);
   const bands=el('linearGradient',{id:'bands',x1:0,y1:0,x2:0,y2:1},d);
-  ['#e7c79a','#c79a68','#efd6ad','#b98a5c','#e3c08f','#caa070','#ecd2a6'].forEach((c,i,a)=>el('stop',{offset:i/(a.length-1),'stop-color':c},bands));
+  TH.bands.forEach((c,i,a)=>el('stop',{offset:i/(a.length-1),'stop-color':c,class:'bandstop'},bands));
   const sg=el('radialGradient',{id:'starG'},d);
   el('stop',{offset:'0','stop-color':'#fff'},sg);el('stop',{offset:'.55','stop-color':'#ffd27a',class:'sc'},sg);el('stop',{offset:'1','stop-color':'#e0621b',class:'sc2'},sg);
   const glow=el('radialGradient',{id:'glow'},d);
@@ -296,7 +318,7 @@ function tiltOf(s){
     let best=null;for(const b of others){const d=Math.abs(a.i-b.i),sig=Math.hypot(a.s,b.s);if(!best||d<best.d)best={d,sig,q:b.p}}
     best.flag=best.d>=TILT&&best.d>NSIG*best.sig;out.set(a.p,best)}
   return s._tilt=out}
-const tiltCol=d=>d>=15?'#ff4d6d':'#ff6fd8';
+const tiltCol=d=>TH.tilt(d);
 const D2R=Math.PI/180;
 function phaseOf(p,s){
   if(p._ph)return p._ph;
@@ -353,7 +375,7 @@ function drawOrbit(s){
   ps.forEach(p=>{
     const e=ecc(p),a=p.a[0],w=phaseOf(p,s).w;let d='';
     for(let j=0;j<=180;j++){const nu=j/180*2*Math.PI,rr=a*(1-e*e)/(1+e*Math.cos(nu)),R=map(rr),x=cx+R*Math.cos(nu+w),y=cy+R*Math.sin(nu+w);d+=(j?'L':'M')+x.toFixed(1)+' '+y.toFixed(1)}
-    const path=el('path',{d,fill:'none',stroke:sel&&sel.p===p?'#f3b33d':(tiltOf(s).get(p)?.flag?tiltCol(tiltOf(s).get(p).d):'#3d4f6e'),'stroke-width':sel&&sel.p===p?1.6:(tiltOf(s).get(p)?.flag?1.7:1),'stroke-dasharray':p.e&&p.e[0]!=null?'':'4 4'},og);
+    const path=el('path',{d,fill:'none',stroke:sel&&sel.p===p?'#f3b33d':(tiltOf(s).get(p)?.flag?tiltCol(tiltOf(s).get(p).d):'#3d4f6e'),'stroke-width':sel&&sel.p===p?1.6:(tiltOf(s).get(p)?.flag?TH.tiltW(tiltOf(s).get(p).d):1),'stroke-dasharray':p.e&&p.e[0]!=null?'':'4 4'},og);
     const hitp=el('path',{d,fill:'none',stroke:'transparent','stroke-width':8},og);bindHit(hitp,{type:'planet',p},p.name);
   });
   // direction to Earth
@@ -374,6 +396,7 @@ function drawOrbit(s){
     planetBody(g,p,R,0,0);
     if(sel&&sel.p===p)el('circle',{cx:0,cy:0,r:R+4,fill:'none',stroke:'var(--acc)','stroke-width':1.6},g);
     let lab=null;if(labels){lab=el('text',{x:R+4,y:-R-2,fill:'#c3cee0','font-size':11,'paint-order':'stroke',stroke:'#05070d','stroke-width':3},g);lab.textContent=letter(p)}
+    const tf=tiltOf(s).get(p);if(TH.tiltLab&&tf?.flag){const tl=el('text',{x:R+4,y:-R+11,fill:tiltCol(tf.d),'font-size':10,'paint-order':'stroke',stroke:'#05070d','stroke-width':3},g);tl.textContent=`tilt ≥ ${Math.round(tf.d)}°`}
     bindHit(g,{type:'planet',p},`${p.name}${p.r?` · ${fmt(p.r[0])} R⊕`:''}`);
     const ph=phaseOf(p,s);if(ph.known!==true)g.setAttribute('opacity','.5');
     O.items.push({p,g,e:ecc(p),a:p.a[0],...ph});
@@ -386,8 +409,8 @@ function drawOrbit(s){
   const cls=[...new Set(s.planets.map(pclass))];
   $('#legend').style.display='';
   const tl=[...tiltOf(s).values()].filter(x=>x.flag);
-  $('#legend').innerHTML=cls.map(c=>`<div><b style="background:${c==='giant'?'linear-gradient(#e7c79a,#b98a5c,#ecd2a6)':PCOL[c]}"></b>${PNAME[c]}</div>`).join('')+
-   (tl.length?`<div><b style="background:none;border:2px solid #ff6fd8;border-radius:2px;height:4px"></b>orbit tilted ≥ ${TILT}° from all others</div>`+(tl.some(x=>x.d>=15)?`<div><b style="background:none;border:2px solid #ff4d6d;border-radius:2px;height:4px"></b>tilted ≥ 15°</div>`:''):'')+
+  $('#legend').innerHTML=cls.map(c=>`<div><b style="background:${c==='giant'?`linear-gradient(${TH.bands[0]},${TH.bands[3]},${TH.bands[6]})`:PCOL[c]}"></b>${PNAME[c]}</div>`).join('')+
+   (tl.length?`<div><b style="background:${tiltCol(5)};width:16px;border-radius:2px;height:${Math.round(TH.tiltW(5))}px"></b>orbit tilted ≥ ${TILT}° from all others</div>`+(tl.some(x=>x.d>=15)?`<div><b style="background:${tiltCol(15)};width:16px;border-radius:2px;height:${Math.round(TH.tiltW(15))}px"></b>tilted ≥ 15°</div>`:''):'')+
    `<details style="margin-top:5px"><summary style="cursor:pointer">About this view</summary>Planets to scale with each other (1 R⊕ = ${kp.toFixed(2)} px); star not to scale here. Orbits: ellipses with the star at the focus; dashed = no eccentricity in table (circular assumed). Positions are computed for the date shown, with Kepler’s equation, from each planet’s transit mid-time or time of periastron and its period; the argument of periastron ω sets the orbit’s orientation relative to the direction to Earth (down). Faded planets have no usable phase reference in the table, so their position (and, without ω, their orbit’s orientation) is arbitrary. All orbits are drawn in one plane. The table gives each orbit’s inclination to our line of sight but not its orientation on the sky (ascending node), so the true angle between two orbits is unknown; it is at least the difference of their inclinations. Pink/red orbits differ from every other planet with a measured inclination (one quoted with an uncertainty) by at least ${TILT}° and by more than ${NSIG}σ; uncoloured orbits may still be mutually inclined.</details>`;
 }
 function place(){
@@ -517,19 +540,18 @@ function gal2eq(l,b){const x=Math.cos(b*D2R)*Math.cos(l*D2R),y=Math.cos(b*D2R)*M
   return[(Math.atan2(Y,X)/D2R+360)%360,Math.asin(Z)/D2R]}
 const ecl2eq=l=>{const e=23.4393*D2R,x=Math.cos(l*D2R),y=Math.sin(l*D2R);return[(Math.atan2(y*Math.cos(e),x)/D2R+360)%360,Math.asin(y*Math.sin(e))/D2R]};
 const METH=['Transit','Radial Velocity','Microlensing','Imaging','Transit Timing Variations','Eclipse Timing Variations','Astrometry','Orbital Brightness Modulation','Pulsar Timing','Other'];
-const MCOL={'Transit':'#6fb7ff','Radial Velocity':'#f3b33d','Microlensing':'#c58cff','Imaging':'#ff7b8a','Transit Timing Variations':'#7be0c3','Eclipse Timing Variations':'#a3e36b','Astrometry':'#ffffff','Orbital Brightness Modulation':'#ffa66b','Pulsar Timing':'#ff5ad1','Other':'#8a97ad'};
-const NCOL=[[1,'1 planet','#7f8da6'],[2,'2 planets','#6fb7ff'],[3,'3 planets','#7be0c3'],[4,'4 planets','#f3b33d'],[5,'5+ planets','#ff7b8a']];
-const SCOL=[[1,'single star','#7f8da6'],[2,'binary','#c58cff'],[3,'triple','#7be0c3'],[4,'quadruple+','#ff7b8a']];
-const DCOL=[[10,'< 10 pc','#ff7b8a'],[50,'10–50 pc','#f3b33d'],[200,'50–200 pc','#7be0c3'],[1000,'200–1000 pc','#6fb7ff'],[1e9,'> 1000 pc','#9b8cff']];
-const meth=s=>{const c={};s.planets.forEach(p=>c[p.method]=(c[p.method]||0)+1);const m=Object.keys(c).sort((a,b)=>c[b]-c[a])[0];return MCOL[m]?m:'Other'};
+const NL=['1 planet','2 planets','3 planets','4 planets','5+ planets'];
+const SL=['single star','binary','triple','quadruple+'];
+const DL=[[10,'< 10 pc'],[50,'10–50 pc'],[200,'50–200 pc'],[1000,'200–1000 pc'],[1e9,'> 1000 pc']];
+const meth=s=>{const c={};s.planets.forEach(p=>c[p.method]=(c[p.method]||0)+1);const m=Object.keys(c).sort((a,b)=>c[b]-c[a])[0];return TH.M[m]?m:'Other'};
 function colour(s,by){const n=s.planets.length;
-  if(by==='m')return MCOL[meth(s)];
-  if(by==='s')return SCOL[Math.min(s.star.snum||1,4)-1][2];
-  if(by==='d'){const d=s.star.dist?.[0];if(d==null)return'#4a5568';return DCOL.find(x=>d<x[0])[2]}
-  return NCOL[Math.min(n,5)-1][2]}
+  if(by==='m')return TH.M[meth(s)];
+  if(by==='s')return TH.S[Math.min(s.star.snum||1,4)-1];
+  if(by==='d'){const d=s.star.dist?.[0];if(d==null)return TH.noD;return TH.D[DL.findIndex(x=>d<x[0])]}
+  return TH.N[Math.min(n,5)-1]}
 function legend(by){let items;
-  if(by==='m'){const used=new Set(DATA.map(meth));items=METH.filter(m=>used.has(m)).map(m=>[m,MCOL[m]])}
-  else if(by==='s')items=SCOL.map(x=>[x[1],x[2]]);else if(by==='d')items=[...DCOL.map(x=>[x[1],x[2]]),['no distance','#4a5568']];else items=NCOL.map(x=>[x[1],x[2]]);
+  if(by==='m'){const used=new Set(DATA.map(meth));items=METH.filter(m=>used.has(m)&&TH.M[m]).map(m=>[m,TH.M[m]])}
+  else if(by==='s')items=SL.map((t,i)=>[t,TH.S[i]]);else if(by==='d')items=[...DL.map((x,i)=>[x[1],TH.D[i]]),['no distance',TH.noD]];else items=NL.map((t,i)=>[t,TH.N[i]]);
   $('#skyleg').innerHTML=items.map(([t,c])=>`<span><i style="background:${c}"></i>${t}</span>`).join('')}
 function drawSky(){
   if(!ov.classList.contains('open')||!sky.clientWidth)return;
@@ -586,6 +608,11 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&ov.classList.contai
 $('#skyc').onchange=drawSky;$('#skyf').onchange=drawSky;
 window.addEventListener('resize',()=>{if(ov.classList.contains('open'))drawSky()});
 }
+function applyTheme(k){themeKey=k;TH=THEMES[k];Object.assign(PCOL,TH.pl);document.documentElement.dataset.cs=k;
+  document.querySelectorAll('.bandstop').forEach((st,i)=>st.setAttribute('stop-color',TH.bands[i]));
+  try{localStorage.setItem('atlas-theme',k)}catch(e){}}
+applyTheme(themeKey);$('#csel').value=themeKey;
+$('#csel').onchange=e=>{applyTheme(e.target.value);renderList();if(cur)redraw();if($('#ov').classList.contains('open'))$('#skyc').dispatchEvent(new Event('change'))};
 $('#sdate').value=jd2str(simJD).slice(0,10);
 renderList();
 const start=byName[decodeURIComponent(location.hash.slice(1))]||byName['TRAPPIST-1']||DATA[0];
