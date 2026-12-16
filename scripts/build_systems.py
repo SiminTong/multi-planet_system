@@ -334,16 +334,23 @@ def add_close_binaries(systems, old):
         import pyvo
         from astropy.table import Table
         svc = pyvo.dal.TAPService("https://gea.esac.esa.int/tap-server/tap")
-        up = Table(dict(q=np.arange(len(T)), ra=[float(t["star"]["radeg"]) for t in T],
-                        dec=[float(t["star"]["decdeg"]) for t in T],
-                        g=[float(t["star"]["gmag"]) if t["star"].get("gmag") is not None else -99.0 for t in T]))
-        q = ("SELECT t.q, g.source_id, g.ra, g.dec, g.pmra, g.pmdec, g.phot_g_mean_mag, g.non_single_star "
-             "FROM tap_upload.t AS t JOIN gaiadr3.gaia_source AS g ON 1=CONTAINS(POINT('ICRS', g.ra, g.dec), "
-             "CIRCLE('ICRS', t.ra, t.dec, 60.0/3600.0)) "
-             "WHERE (t.g < -50 AND g.phot_g_mean_mag < 17) OR ABS(g.phot_g_mean_mag - t.g) < 0.5")
-        cand = svc.run_async(q, uploads={"t": up}, maxrec=2000000).to_table().to_pandas()
+        up = Table(dict(hid=np.arange(len(T), dtype=np.int32),
+                        hra=np.array([float(t["star"]["radeg"]) for t in T]),
+                        hdec=np.array([float(t["star"]["decdeg"]) for t in T]),
+                        hg=np.array([float(t["star"]["gmag"]) if t["star"].get("gmag") is not None else -99.0 for t in T])))
+        q = ("SELECT h.hid, s.source_id, s.ra, s.dec, s.pmra, s.pmdec, s.phot_g_mean_mag, s.non_single_star "
+             "FROM tap_upload.hosts AS h JOIN gaiadr3.gaia_source AS s ON 1=CONTAINS(POINT('ICRS', s.ra, s.dec), "
+             "CIRCLE('ICRS', h.hra, h.hdec, 0.0166667)) "
+             "WHERE (h.hg < -50 AND s.phot_g_mean_mag < 17) OR ABS(s.phot_g_mean_mag - h.hg) < 0.5")
+        job = svc.submit_job(q, uploads={"hosts": up}, maxrec=2000000)
+        job.run(); job.wait(phases=["COMPLETED", "ERROR", "ABORTED"], timeout=1800)
+        print("Gaia job phase:", job.phase)
+        if job.phase != "COMPLETED":
+            raise RuntimeError(f"job {job.phase}: {getattr(job, 'errorsummary', None)}")
+        cand = job.fetch_result().to_table().to_pandas()
         print("Gaia candidates:", len(cand))
-        cand = cand.merge(up.to_pandas(), on="q", suffixes=("", "_t"))
+        cand = cand.rename(columns={"hid": "q"}).merge(
+            up.to_pandas().rename(columns={"hid": "q", "hra": "ra_t", "hdec": "dec_t"}), on="q")
         cosd = np.cos(np.radians(cand.dec))
         pmra, pmde = cand.pmra.fillna(0), cand.pmdec.fillna(0)
         r16 = np.hypot((cand.ra - cand.ra_t) * cosd, cand.dec - cand.dec_t) * 3600
@@ -355,8 +362,8 @@ def add_close_binaries(systems, old):
         print("Gaia matches:", len(cand), "flagged non-single:", len(ids))
         orb = pd.DataFrame()
         if ids:
-            orb = svc.run_async("SELECT * FROM gaiadr3.nss_two_body_orbit WHERE source_id IN (" +
-                                ",".join(map(str, ids)) + ")", maxrec=200000).to_table().to_pandas()
+            orb = svc.run_sync("SELECT * FROM gaiadr3.nss_two_body_orbit WHERE source_id IN (" +
+                               ",".join(map(str, ids)) + ")", maxrec=200000).to_table().to_pandas()
         print("Gaia NSS orbits:", len(orb), list(orb.columns)[:40])
         for c in orb.columns:
             if orb[c].dtype == object: orb[c] = orb[c].map(lambda x: x.decode() if isinstance(x, bytes) else x)
@@ -367,13 +374,14 @@ def add_close_binaries(systems, old):
             t["star"]["gaia"] = str(sid)
             for _, r in orb[orb.source_id == sid].iterrows():
                 kind = str(r.get("nss_solution_type", "")).strip()
-                rec = _orbit("Gaia DR3", kind, r.get("period"), r.get("eccentricity"),
-                             r.get("semi_amplitude_primary"), r.get("semi_amplitude_secondary"),
+                fl = lambda x: float(x) if x is not None and pd.notna(x) else None
+                rec = _orbit("Gaia DR3", kind, fl(r.get("period")), fl(r.get("eccentricity")),
+                             fl(r.get("semi_amplitude_primary")), fl(r.get("semi_amplitude_secondary")),
                              (t["star"].get("mass") or [None])[0], t["planets"])
                 if rec: got[t["star"]["name"]].append(rec)
         ok_gaia = True
     except Exception as e:
-        print(f"Gaia DR3 query failed: {e}", file=sys.stderr)
+        import traceback; traceback.print_exc(); print(f"Gaia DR3 query failed: {e}", file=sys.stderr)
 
     # ---- SB9 ----
     try:
@@ -400,9 +408,15 @@ def add_close_binaries(systems, old):
         from astropy.coordinates import SkyCoord
         import astropy.units as u
         rc = "RAJ2000" if "RAJ2000" in main.columns else "_RA"; dc = "DEJ2000" if "DEJ2000" in main.columns else "_DE"
-        sc = SkyCoord(main[rc], main[dc], unit=(u.hourangle, u.deg)) if main[rc].dtype == object \
-             else SkyCoord(main[rc].values * u.deg, main[dc].values * u.deg)
-        hc = SkyCoord([float(t["star"]["radeg"]) for t in T] * u.deg, [float(t["star"]["decdeg"]) for t in T] * u.deg)
+        print("SB9 coord sample:", repr(main[rc].iloc[0]), repr(main[dc].iloc[0]))
+        main = main[main[rc].notna() & main[dc].notna()].reset_index(drop=True)
+        rnum, dnum = pd.to_numeric(main[rc], errors="coerce"), pd.to_numeric(main[dc], errors="coerce")
+        if rnum.notna().all():
+            sc = SkyCoord(rnum.values.astype(float) * u.deg, dnum.values.astype(float) * u.deg)
+        else:
+            sc = SkyCoord([f"{a} {b}" for a, b in zip(main[rc], main[dc])], unit=(u.hourangle, u.deg))
+        hc = SkyCoord(np.array([float(t["star"]["radeg"]) for t in T]) * u.deg,
+                      np.array([float(t["star"]["decdeg"]) for t in T]) * u.deg)
         idx, sep, _ = hc.match_to_catalog_sky(sc)
         col = lambda *n: next((c for c in n if c in orbs.columns), None)
         cP, ce, cK1, cK2 = col("Per"), col("e"), col("K1"), col("K2")
@@ -413,15 +427,16 @@ def add_close_binaries(systems, old):
             rows = orbs[orbs.Seq == seq]
             if rows.empty: continue
             r = rows.iloc[-1]  # latest orbit for this system
-            rec = _orbit("SB9", "SB2" if cK2 and pd.notna(r[cK2]) else "SB1", r[cP],
-                         r[ce] if ce else None, r[cK1] if cK1 else None, r[cK2] if cK2 else None,
+            fl = lambda x: float(x) if x is not None and pd.notna(x) else None
+            rec = _orbit("SB9", "SB2" if cK2 and pd.notna(r[cK2]) else "SB1", fl(r[cP]),
+                         fl(r[ce]) if ce else None, fl(r[cK1]) if cK1 else None, fl(r[cK2]) if cK2 else None,
                          (t["star"].get("mass") or [None])[0], t["planets"])
             if rec:
                 rec["sb9"] = int(seq); got[t["star"]["name"]].append(rec); n += 1
         print("SB9 matches with orbits:", n)
         ok_sb9 = True
     except Exception as e:
-        print(f"SB9 query failed: {e}", file=sys.stderr)
+        import traceback; traceback.print_exc(); print(f"SB9 query failed: {e}", file=sys.stderr)
 
     for t in T:
         nm = t["star"]["name"]
