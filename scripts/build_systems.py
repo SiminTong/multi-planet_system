@@ -317,8 +317,8 @@ def _orbit(src, kind, P, e, K1, K2, m1, planets):
 def add_close_binaries(systems, old):
     """Gaia DR3 two-body orbits (gaiadr3.nss_two_body_orbit, ESA archive) and SB9
     (VizieR B/sb9, on a mirror) for every host. Hosts are matched to Gaia DR3 by
-    position (60 arcsec cone, both J2000 and J2016 positions within 3 arcsec) and
-    G magnitude (|dG| < 0.5 when the archive gives one); to SB9 within 5 arcsec.
+    position (within 3 arcsec at J2000 or J2016, from a 10 arcsec cone) and
+    G magnitude (|dG| < 0.5 when the archive gives one); to SB9 within 10 arcsec.
     Keeps the previous file's values for a source that cannot be reached."""
     prev = {}
     if isinstance(old, dict):
@@ -341,14 +341,18 @@ def add_close_binaries(systems, old):
                         hg=np.array([float(t["star"]["gmag"]) if t["star"].get("gmag") is not None else -99.0 for t in T])))
         q = ("SELECT h.hid, s.source_id, s.ra, s.dec, s.pmra, s.pmdec, s.phot_g_mean_mag, s.non_single_star "
              "FROM tap_upload.hosts AS h JOIN gaiadr3.gaia_source AS s ON 1=CONTAINS(POINT('ICRS', s.ra, s.dec), "
-             "CIRCLE('ICRS', h.hra, h.hdec, 0.0166667)) "
-             "WHERE (h.hg < -50 AND s.phot_g_mean_mag < 17) OR ABS(s.phot_g_mean_mag - h.hg) < 0.5")
-        vot = tempfile.NamedTemporaryFile(suffix=".xml", delete=False).name
-        up.write(vot, format="votable", overwrite=True)
-        cand = Gaia.launch_job_async(q, upload_resource=vot, upload_table_name="hosts").get_results().to_pandas()
+             "CIRCLE('ICRS', h.hra, h.hdec, 0.0027778))")
+        parts = []
+        for b in range(0, len(up), 1000):
+            vot = tempfile.NamedTemporaryFile(suffix=".xml", delete=False).name
+            up[b:b + 1000].write(vot, format="votable", overwrite=True)
+            parts.append(Gaia.launch_job_async(q, upload_resource=vot, upload_table_name="hosts").get_results().to_pandas())
+            print(f"Gaia batch {b // 1000 + 1}: {len(parts[-1])} rows")
+        cand = pd.concat(parts, ignore_index=True)
         print("Gaia candidates:", len(cand))
         cand = cand.rename(columns={"hid": "q"}).merge(
             up.to_pandas().rename(columns={"hid": "q", "hra": "ra_t", "hdec": "dec_t"}), on="q")
+        cand = cand[(cand.hg < -50) | ((cand.phot_g_mean_mag - cand.hg).abs() < 0.5)]
         cosd = np.cos(np.radians(cand.dec))
         pmra, pmde = cand.pmra.fillna(0), cand.pmdec.fillna(0)
         r16 = np.hypot((cand.ra - cand.ra_t) * cosd, cand.dec - cand.dec_t) * 3600
@@ -420,7 +424,7 @@ def add_close_binaries(systems, old):
         cP, ce, cK1, cK2 = col("Per"), col("e"), col("K1"), col("K2")
         n = 0
         for qi, t in enumerate(T):
-            if sep[qi].arcsec > 5: continue
+            if sep[qi].arcsec > 10: continue
             seq = main.iloc[idx[qi]]["Seq"]
             rows = orbs[orbs.Seq == seq]
             if rows.empty: continue
