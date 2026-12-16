@@ -48,6 +48,8 @@ main{display:grid;grid-template-columns:320px 1fr 330px;height:calc(100% - 59px)
 .item .n{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1}
 .mult{flex:none;align-self:center;font-size:10px;line-height:15px;padding:0 4px;border-radius:3px;background:#2a1d3a;color:#d9bbff;border:1px solid #4d3570}
 .mult.ecc{background:#3a2a0c;color:#ffcf6e;border-color:#6b4c14;margin-right:-4px}
+.mult.new{background:#12321f;color:#8be3a8;border-color:#2f6b45;margin-right:-4px}
+html[data-cs=tol] .mult.new{background:#10291a;color:#9fd8aa;border-color:#228833}
 .mult.tilt{background:#3a1430;color:#ff9be6;border-color:#6e2a5e;margin-right:-4px}
 .mult.m3{background:#13302a;color:#8fe3c4;border-color:#22584a}.mult.m4{background:#3a1d22;color:#ffb3bd;border-color:#6a2f39}
 html[data-cs=tol] .mult,html[data-cs=tol] .mult.m3,html[data-cs=tol] .mult.m4{background:#12303a;color:#a6e3f5;border-color:#66CCEE}
@@ -149,6 +151,8 @@ $('#hstats').textContent=`${DATA.length.toLocaleString()} systems · ${DATA.redu
 /* ---------- state ---------- */
 const JDnow=()=>Date.now()/864e5+2440587.5, jd2str=j=>new Date((j-2440587.5)*864e5).toISOString().slice(0,16).replace('T',' ')+' UTC';
 let cur=null, sel=null, mode='lin', psz=1, playing=false, speed=1, labels=true, simJD=JDnow(), lastF=performance.now();
+const NEWDAYS=183,ageDays=d=>d?(Date.now()-Date.parse(d+'T00:00:00Z'))/864e5:1e9,isNewD=d=>ageDays(d)<=NEWDAYS,isNew=s=>isNewD(s.star.added);
+const newBadge=s=>isNew(s)?`<span class="mult new" title="First planet added to the NASA Exoplanet Archive on ${s.star.added} (within the last 6 months)">new</span>`:'';
 let sortBy='name', nTest=()=>true, starF='any', eccOnly=false, tiltF='any';
 const sysTilt=s=>s.planets.length>1&&[...tiltOf(s).values()].some(x=>x.flag);
 const tiltBadge=s=>{if(!sysTilt(s))return'';const t=tiltOf(s),ps=s.planets.filter(p=>t.get(p)?.flag);return`<span class="mult tilt" title="Inclined orbit(s): ${ps.map(p=>`${letter(p)} (≥ ${fmt(t.get(p).d,2)}°)`).join(', ')}. Inclination differs from every other planet's by ≥ 5° and > 2σ.">inclined</span>`};
@@ -201,7 +205,7 @@ function kepler(M,e){let E=e<0.8?M:Math.PI;for(let i=0;i<30;i++){const d=(E-e*Ma
 
 /* ---------- list ---------- */
 const list=$('#list');
-list.innerHTML=`<div class="lctl"><span class="lg">Sort <select id="sort"><option value="name">name</option><option value="n">no. planets</option><option value="dist">distance</option></select></span>
+list.innerHTML=`<div class="lctl"><span class="lg">Sort <select id="sort"><option value="name">name</option><option value="n">no. planets</option><option value="dist">distance</option><option value="new">recently added</option></select></span>
   <span class="lg">Planets <input id="nplan" type="text" placeholder="all" style="width:74px;background:#0a0f19;color:var(--txt);border:1px solid var(--line);border-radius:5px;padding:3px 6px;font-size:12px" autocomplete="off"><button type="button" id="nhelp" class="qm" aria-label="Accepted formats for the planet-count filter">?</button></span>
   <span class="lg">Orbits <select id="tiltf"><option value="any">all systems</option><option value="yes">with inclined planets</option><option value="no">no inclined planets</option></select><button type="button" id="thelp" class="qm" aria-label="What counts as an inclined planet">?</button></span>
   <span class="lg">Stars <select id="starf"><option value="any">any</option><option value="1">single</option><option value="m">multiple</option><option value="2">binary</option><option value="3">triple</option><option value="4">quadruple+</option></select><button type="button" id="shelp" class="qm" aria-label="What the star-count labels mean">?</button></span>
@@ -214,10 +218,11 @@ function renderList(){
   filtered=DATA.filter(s=>nTest(s.planets.length)&&okS(s)&&(!eccOnly||sysEcc(s))&&(tiltF==='any'||(tiltF==='yes')===sysTilt(s))&&(!q||s.key.includes(q)));
   if(q)filtered.sort((a,b)=>(b.key.startsWith(q)-a.key.startsWith(q))||(a.key===q?-1:b.key===q?1:0)||natural(a,b));
   else if(sortBy==='n')filtered.sort((a,b)=>b.planets.length-a.planets.length||natural(a,b));
+  else if(sortBy==='new')filtered.sort((a,b)=>(b.star.added||'').localeCompare(a.star.added||'')||natural(a,b));
   else if(sortBy==='dist')filtered.sort((a,b)=>((a.star.dist?.[0]??1e9)-(b.star.dist?.[0]??1e9)));
   else filtered.sort(natural);
   const box=$('#items');
-  box.innerHTML=filtered.length?filtered.map(s=>`<div class="item${s===cur?' sel':''}" data-i="${s.i}"><span class="n" title="${s.star.name}">${s.star.name}</span>${tiltBadge(s)}${eccBadge(s)}${multBadge(s)}<span class="c"><span class="dots">${s.planets.slice(0,8).map(p=>`<i style="background:${PCOL[pclass(p)]}"></i>`).join('')}</span>${s.planets.length}</span></div>`).join('')
+  box.innerHTML=filtered.length?filtered.map(s=>`<div class="item${s===cur?' sel':''}" data-i="${s.i}"><span class="n" title="${s.star.name}">${s.star.name}</span>${newBadge(s)}${tiltBadge(s)}${eccBadge(s)}${multBadge(s)}<span class="c"><span class="dots">${s.planets.slice(0,8).map(p=>`<i style="background:${PCOL[pclass(p)]}"></i>`).join('')}</span>${s.planets.length}</span></div>`).join('')
     :`<div style="padding:14px;color:var(--mute)">No host star matches “${$('#q').value}”.</div>`;
 }
 $('#items').addEventListener('click',e=>{const it=e.target.closest('.item');if(it)show(DATA[+it.dataset.i])});
@@ -478,6 +483,7 @@ function info(){
     ${row('Discovery',`${p.method}, ${p.year??'—'}<br><span class="err">${p.fac||''}</span>`)}
     ${row('TTVs',p.ttv?'yes':'no')}
     ${row('Parameter reference',refL(p.ref))}
+    ${row('Added to archive',p.added?p.added+(isNewD(p.added)?' <span class="mult new">new</span>':''):'—')}
     ${row('Row updated',p.upd||'—')}
     </table>`;
   }else{
@@ -491,6 +497,7 @@ function info(){
     ${row('Distance',vE(st.dist,'pc'))}
     ${row('V / K / Gaia mag',`${fmt(st.vmag)} / ${fmt(st.kmag)} / ${fmt(st.gmag)}`)}
     ${row('RA, Dec',`${st.ra||'—'}<br>${st.dec||'—'}`)}
+    ${row('First planet added',st.added?st.added+(isNewD(st.added)?' <span class="mult new">new</span>':''):'—')}
     ${row('Stars in system',st.snum==null?'—':`${st.snum}${st.snum>=2?` <span class="mult m${Math.min(st.snum,4)}">${multName(st.snum)}</span>`:''}`)}
     ${row('Stellar reference',refL(st.ref))}
     ${row('System reference',refL(st.sysref))}
@@ -591,7 +598,7 @@ function drawSky(){
 }
 function stats(L,only){const np=L.reduce((a,s)=>a+s.planets.length,0),multi=L.filter(s=>s.planets.length>1).length,
   bin=L.filter(s=>(s.star.snum||1)>1).length,ecc=L.filter(sysEcc).length,d=L.map(s=>s.star.dist?.[0]).filter(x=>x!=null).sort((a,b)=>a-b);
-  const it=[['Systems',L.length],['Planets',np],['Multi-planet systems',multi],['Multi-star systems',bin],['With a planet e ≥ 0.1',ecc],['With an inclined planet',L.filter(sysTilt).length],['Median distance',d.length?fmt(d[d.length>>1],2)+' pc':'—']];
+  const it=[['Systems',L.length],['Planets',np],['Multi-planet systems',multi],['Multi-star systems',bin],['With a planet e ≥ 0.1',ecc],['With an inclined planet',L.filter(sysTilt).length],['New in the last 6 months',L.filter(isNew).length],['Median distance',d.length?fmt(d[d.length>>1],2)+' pc':'—']];
   return it.map(([k,v])=>`<div><b>${typeof v==='number'?v.toLocaleString():v}</b>${k}</div>`).join('')+(only?'<div style="align-self:end">(sidebar filters applied)</div>':'')}
 function near(e){const r=sky.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;let best=null,bd=64;
   for(const p of pts){const d=(p[0]-x)**2+(p[1]-y)**2;if(d<bd){bd=d;best=p}}return best}
