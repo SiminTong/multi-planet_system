@@ -18,6 +18,12 @@ Rules (same as the first version of the page):
   * Missing radius or mass: Chen & Kipping (2017) mean mass-radius relation
     ("mr"). Mass is not estimated from radius for R above the giant break.
   * Missing eccentricity is left missing; the page draws such orbits as circles.
+  * Orbital phase: one ephemeris per planet, taken from a single solution so that
+    the reference time and the period belong together. Preference: the default
+    row's transit mid-time (pl_tranmid), else the most recent row with a transit
+    mid-time and period, else the default row's time of periastron (pl_orbtper),
+    else the most recent row with one. The argument of periastron (pl_orblper)
+    and eccentricity of that same row are kept with it when given.
 """
 import argparse, io, json, re, sys, time, urllib.parse, urllib.request
 from datetime import datetime, timezone
@@ -31,11 +37,12 @@ COLS = ("pl_name,hostname,default_flag,sy_snum,sy_pnum,discoverymethod,disc_year
         "pl_controv_flag,pl_refname,pl_orbper,pl_orbpererr1,pl_orbpererr2,pl_orbsmax,pl_orbsmaxerr1,"
         "pl_orbsmaxerr2,pl_rade,pl_radeerr1,pl_radeerr2,pl_bmasse,pl_bmasseerr1,pl_bmasseerr2,pl_bmassprov,"
         "pl_orbeccen,pl_orbeccenerr1,pl_orbeccenerr2,pl_insol,pl_insolerr1,pl_insolerr2,pl_eqt,pl_eqterr1,"
-        "pl_eqterr2,ttv_flag,st_refname,st_spectype,st_teff,st_tefferr1,st_tefferr2,st_rad,st_raderr1,"
+        "pl_eqterr2,pl_tranmid,pl_tranmiderr1,pl_tranmiderr2,pl_orbtper,pl_orbtpererr1,pl_orbtpererr2,"
+        "pl_orblper,pl_orblpererr1,pl_orblpererr2,ttv_flag,st_refname,st_spectype,st_teff,st_tefferr1,st_tefferr2,st_rad,st_raderr1,"
         "st_raderr2,st_mass,st_masserr1,st_masserr2,st_met,st_meterr1,st_meterr2,st_metratio,st_logg,"
         "st_loggerr1,st_loggerr2,sy_refname,rastr,ra,decstr,dec,sy_dist,sy_disterr1,sy_disterr2,sy_vmag,"
         "sy_kmag,sy_gaiamag,rowupdate,pl_pubdate,releasedate")
-PLF = ["pl_orbper", "pl_orbsmax", "pl_rade", "pl_bmasse", "pl_orbeccen", "pl_insol", "pl_eqt"]
+PLF = ["pl_orbper", "pl_orbsmax", "pl_rade", "pl_bmasse", "pl_orbeccen", "pl_orblper", "pl_insol", "pl_eqt"]
 STF = ["st_teff", "st_rad", "st_mass", "st_met", "st_logg"]
 SYS = ["sy_dist", "sy_disterr1", "sy_disterr2", "sy_vmag", "sy_kmag", "sy_gaiamag", "ra", "dec",
        "rastr", "decstr", "st_metratio", "st_refname", "sy_refname"]
@@ -134,6 +141,25 @@ def build(df):
         elif pd.isna(M) and pd.notna(R) and pd.notna(r2m(R)):
             D.loc[n, "pl_bmasse"] = r2m(R); src[(n, "pl_bmasse")] = "mr"
 
+    # ---- ephemerides (reference time + period from one solution) ----
+    eph = {}
+    rows = allp.copy()
+    rows["_def"] = rows.default_flag == 1
+    rows = rows.sort_values(["_def", "_pub"], ascending=[False, False])  # default row first, then newest
+    for kind, col in (("tran", "pl_tranmid"), ("peri", "pl_orbtper")):
+        ok = rows[rows[col].notna() & rows.pl_orbper.notna() & (rows.pl_orbper > 0)]
+        for n, r in ok.groupby("pl_name").first().iterrows():
+            if n in eph or n not in D.index: continue
+            eph[n] = dict(kind=kind, t0=round(float(r[col]), 6),
+                          t0e=v(np.nanmax([abs(r.get(col + "err1", np.nan)), abs(r.get(col + "err2", np.nan))]), 3)
+                              if pd.notna(r.get(col + "err1")) or pd.notna(r.get(col + "err2")) else None,
+                          p=float(f"{float(r.pl_orbper):.10g}"),
+                          pe=v(np.nanmax([abs(r.get("pl_orbpererr1", np.nan)), abs(r.get("pl_orbpererr2", np.nan))]), 3)
+                              if pd.notna(r.get("pl_orbpererr1")) or pd.notna(r.get("pl_orbpererr2")) else None,
+                          w=v(r.pl_orblper, 5), e=v(r.pl_orbeccen, 4),
+                          src="default" if r._def else "other",
+                          ref=None if r._def else ref(r.pl_refname))
+
     systems = []
     for h, g in D.reset_index().groupby("hostname"):
         r0 = g.iloc[0]
@@ -156,6 +182,7 @@ def build(df):
                 fac=txt(r.disc_facility), sol=txt(r.soltype),
                 ttv=int(r.ttv_flag) if pd.notna(r.ttv_flag) else 0,
                 controv=int(r.pl_controv_flag) if pd.notna(r.pl_controv_flag) else 0,
+                w=ve(r, "pl_orblper"), eph=eph.get(n),
                 ref=ref(r.pl_refname), upd=txt(str(r.rowupdate)) if pd.notna(r.rowupdate) else None,
                 src={c.replace("pl_", ""): src[(n, c)] for c in PLF if (n, c) in src}))
         pls.sort(key=lambda p: p["a"][0] if p["a"] else 1e9)
