@@ -38,11 +38,11 @@ COLS = ("pl_name,hostname,default_flag,sy_snum,sy_pnum,discoverymethod,disc_year
         "pl_orbsmaxerr2,pl_rade,pl_radeerr1,pl_radeerr2,pl_bmasse,pl_bmasseerr1,pl_bmasseerr2,pl_bmassprov,"
         "pl_orbeccen,pl_orbeccenerr1,pl_orbeccenerr2,pl_insol,pl_insolerr1,pl_insolerr2,pl_eqt,pl_eqterr1,"
         "pl_eqterr2,pl_tranmid,pl_tranmiderr1,pl_tranmiderr2,pl_orbtper,pl_orbtpererr1,pl_orbtpererr2,"
-        "pl_orblper,pl_orblpererr1,pl_orblpererr2,ttv_flag,st_refname,st_spectype,st_teff,st_tefferr1,st_tefferr2,st_rad,st_raderr1,"
+        "pl_orblper,pl_orblpererr1,pl_orblpererr2,pl_orbincl,pl_orbinclerr1,pl_orbinclerr2,ttv_flag,st_refname,st_spectype,st_teff,st_tefferr1,st_tefferr2,st_rad,st_raderr1,"
         "st_raderr2,st_mass,st_masserr1,st_masserr2,st_met,st_meterr1,st_meterr2,st_metratio,st_logg,"
         "st_loggerr1,st_loggerr2,sy_refname,rastr,ra,decstr,dec,sy_dist,sy_disterr1,sy_disterr2,sy_vmag,"
         "sy_kmag,sy_gaiamag,rowupdate,pl_pubdate,releasedate")
-PLF = ["pl_orbper", "pl_orbsmax", "pl_rade", "pl_bmasse", "pl_orbeccen", "pl_orblper", "pl_insol", "pl_eqt"]
+PLF = ["pl_orbper", "pl_orbsmax", "pl_rade", "pl_bmasse", "pl_orbeccen", "pl_orblper", "pl_orbincl", "pl_insol", "pl_eqt"]
 STF = ["st_teff", "st_rad", "st_mass", "st_met", "st_logg"]
 SYS = ["sy_dist", "sy_disterr1", "sy_disterr2", "sy_vmag", "sy_kmag", "sy_gaiamag", "ra", "dec",
        "rastr", "decstr", "st_metratio", "st_refname", "sy_refname"]
@@ -182,7 +182,7 @@ def build(df):
                 fac=txt(r.disc_facility), sol=txt(r.soltype),
                 ttv=int(r.ttv_flag) if pd.notna(r.ttv_flag) else 0,
                 controv=int(r.pl_controv_flag) if pd.notna(r.pl_controv_flag) else 0,
-                w=ve(r, "pl_orblper"), eph=eph.get(n),
+                w=ve(r, "pl_orblper"), inc=ve(r, "pl_orbincl"), eph=eph.get(n),
                 ref=ref(r.pl_refname), upd=txt(str(r.rowupdate)) if pd.notna(r.rowupdate) else None,
                 src={c.replace("pl_", ""): src[(n, c)] for c in PLF if (n, c) in src}))
         pls.sort(key=lambda p: p["a"][0] if p["a"] else 1e9)
