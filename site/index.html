@@ -171,7 +171,7 @@ const ECC=0.1, isEcc=p=>p.e&&p.e[0]!=null&&p.e[0]>=ECC, sysEcc=s=>s.planets.some
 const eccBadge=s=>{const ps=s.planets.filter(isEcc);return ps.length?`<span class="mult ecc" title="${ps.length} planet(s) with e ≥ ${ECC}: ${ps.map(p=>`${letter(p)} (e = ${fmt(p.e[0])})`).join(', ')}">e ≥ ${ECC}</span>`:''};
 const MULT={2:'binary',3:'triple',4:'quadruple'};
 const multName=n=>n>=2?(MULT[n]||`${n} stars`):'';
-const multBadge=s=>{const n=s.star.snum;return n>=2?`<span class="mult m${Math.min(n,4)}" title="${n} stars in this system (sy_snum); includes wide companions">${multName(n)}</span>`:''};
+const multBadge=s=>{const n=s.star.snum;const cp=(s.star.comp||[]).filter(x=>pairHasHost(x.pair,hostLetter(s.star))).sort((a,b)=>a.sep-b.sep)[0];return n>=2?`<span class="mult m${Math.min(n,4)}" title="${n} stars in this system (sy_snum)${cp&&cp.au!=null?`; nearest companion ≈ ${fmt(cp.au,2)} AU projected (WDS)`:'; includes wide companions'}">${multName(n)}</span>`:''};
 
 /* ---------- helpers ---------- */
 function hash(str){let h=2166136261;for(let i=0;i<str.length;i++){h^=str.charCodeAt(i);h=Math.imul(h,16777619)}return (h>>>0)/4294967296}
@@ -466,6 +466,17 @@ function phaseRow(p){
   else{const N=(simJD-E.t0)/E.p,sig=Math.sqrt((E.t0e||0)**2+(N*(E.pe||0))**2);
     h+=`<br><span class="err">on ${jd2str(simJD).slice(0,10)}: ${E.t0e==null&&E.pe==null?'uncertainty not given':sig>E.p/2?'phase unconstrained (±'+fmt(sig,2)+' d)':'± '+fmt(sig,2)+' d ('+fmt(100*sig/E.p,2)+'% of orbit)'}</span>`}
   return h}
+/* stellar companions from the WDS: pairs that involve the host's component letter come first */
+function hostLetter(st){const m=st.name.match(/\s([A-D])$/);return m?m[1]:'A'}
+const pairHasHost=(pair,L)=>pair.replace(/[^A-Za-z]/g,'').toUpperCase().includes(L);
+function compRows(st){
+  if((st.snum||1)<2)return'';
+  const c=st.comp;
+  if(c==null)return row('Companions','—');
+  if(!c.length)return row('Companions','not resolved in the WDS within 20″ <span class="err">(may be a close spectroscopic or eclipsing binary, or a companion further than 20″ away)</span>');
+  const L=hostLetter(st),ord=[...c].sort((a,b)=>pairHasHost(b.pair,L)-pairHasHost(a.pair,L)||a.sep-b.sep);
+  const li=ord.map(x=>{const on=pairHasHost(x.pair,L);return`<div style="${on?'':'opacity:.55'}">${x.pair}: ${fmt(x.sep,3)}″${x.au!=null?` ≈ <b style="font-weight:600">${fmt(x.au,3)} AU</b>`:''} <span class="err">${x.yr?'('+x.yr+')':''}</span></div>`}).join('');
+  return row('Companion separation',`${li}<span class="err">Projected separations from the Washington Double Star Catalog (WDS ${st.wds||''}); last measured angle × distance. Host is component ${L}; faded pairs do not involve it. WDS also lists some chance alignments.</span>`)}
 function info(){
   const s=cur,st=s.star;let h='';
   const chips=`<div class="plist"><button class="${sel?.type==='star'?'on':''}" data-k="star">★ ${st.name}</button>${s.planets.map((p,i)=>`<button class="${sel?.p===p?'on':''}" data-k="${i}">${letter(p)}</button>`).join('')}</div>`;
@@ -502,6 +513,7 @@ function info(){
     ${row('RA, Dec',`${st.ra||'—'}<br>${st.dec||'—'}`)}
     ${row('First planet added',st.added?st.added+(isNewD(st.added)?' <span class="mult new">new</span>':''):'—')}
     ${row('Stars in system',st.snum==null?'—':`${st.snum}${st.snum>=2?` <span class="mult m${Math.min(st.snum,4)}">${multName(st.snum)}</span>`:''}`)}
+    ${compRows(st)}
     ${row('Stellar reference',refL(st.ref))}
     ${row('System reference',refL(st.sysref))}
     </table>`;

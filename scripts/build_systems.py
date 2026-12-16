@@ -203,7 +203,7 @@ def add_companions(systems, old):
     """Projected separations of stellar companions for multi-star hosts, from the
     Washington Double Star Catalog (WDS, VizieR B/wds/wds). For each host with
     sy_snum >= 2, the nearest WDS system within 20 arcsec of the host is taken and
-    all its listed pairs are kept: last measured separation (arcsec), position angle,
+    all its listed pairs within 120 arcsec are kept (a pair is filed at its primary's position): last measured separation (arcsec), position angle,
     epoch, and projected separation in AU (= arcsec x distance in pc).
     If the query fails, the previous file's values are kept."""
     prev = {}
@@ -228,7 +228,7 @@ def add_companions(systems, old):
     for srv in servers:
         try:
             viz = Vizier(columns=["**", "+_r"], row_limit=-1, timeout=300, vizier_server=srv)
-            res = viz.query_region(coords, radius=20 * u.arcsec, catalog="B/wds/wds")
+            res = viz.query_region(coords, radius=120 * u.arcsec, catalog="B/wds/wds")
             tab = res[0].to_pandas() if len(res) else pd.DataFrame()
             print(f"WDS from {srv}: {len(tab)} rows; columns: {list(tab.columns)}")
             break
@@ -254,7 +254,11 @@ def add_companions(systems, old):
         if rows.empty:
             t["star"]["comp"] = []
             continue
-        best = rows.sort_values(cr).iloc[0][cid] if cr else rows.iloc[0][cid]
+        near = rows[rows[cr] <= 20] if cr else rows
+        if near.empty:
+            t["star"]["comp"] = []
+            continue
+        best = near.sort_values(cr).iloc[0][cid] if cr else near.iloc[0][cid]
         sysrows = rows[rows[cid] == best]
         dist = (t["star"].get("dist") or [None])[0]
         comps = []
