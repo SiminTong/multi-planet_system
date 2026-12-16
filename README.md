@@ -16,7 +16,8 @@ counts; click a star there to open its system.
 
 Click the star, a planet or an orbit to see its parameters. In the sidebar, hosts are labelled
 "binary", "triple" or "quadruple" from the number of stars in the system (`sy_snum`, which includes wide
-companions), and "e ≥ 0.1" if any of their planets has an eccentricity of at least 0.1; both can be filtered. Search by host-star name, and link to a
+companions), "e ≥ 0.1" if any of their planets has an eccentricity of at least 0.1, and "inclined" if a planet's
+orbit is clearly inclined relative to all the others (see below); each can be filtered. Search by host-star name, and link to a
 system with `#<host name>`, for example `#TRAPPIST-1`.
 
 ## Automatic updates
