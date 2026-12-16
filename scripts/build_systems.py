@@ -277,6 +277,165 @@ def add_companions(systems, old):
     print(f"WDS: separations for {n} of {len(targets)} multi-star hosts")
 
 
+# ---------------------------------------------------------------------------
+# Close (spectroscopic / astrometric / eclipsing) companions with orbital periods
+# ---------------------------------------------------------------------------
+def _m2_min(f, m1):
+    """Minimum companion mass (sin i = 1) from the mass function f and primary mass m1 (Msun)."""
+    if not (f and f > 0 and m1 and m1 > 0): return None
+    lo, hi = 0.0, 100.0
+    for _ in range(80):
+        mid = (lo + hi) / 2
+        if mid ** 3 / (m1 + mid) ** 2 < f: lo = mid
+        else: hi = mid
+    return (lo + hi) / 2
+
+
+def _orbit(src, kind, P, e, K1, K2, m1, planets):
+    """One close-companion record: period, eccentricity and semi-major axis of the relative
+    orbit from Kepler's third law, a = (M_tot P^2)^(1/3) [AU, Msun, yr]. M_tot uses the
+    host mass plus the companion mass from K2/K1 (double-lined), its minimum from the
+    mass function (single-lined), or the host mass alone (companion mass unknown)."""
+    if P is None or not np.isfinite(P) or P <= 0: return None
+    e = float(e) if e is not None and np.isfinite(e) else None
+    m2, how = None, "host mass only"
+    if m1:
+        if K1 and K2 and np.isfinite(K1) and np.isfinite(K2) and K2 > 0:
+            m2, how = m1 * K1 / K2, "mass ratio K1/K2"
+        elif K1 and np.isfinite(K1) and K1 > 0:
+            f = 1.0361e-7 * (1 - (e or 0) ** 2) ** 1.5 * K1 ** 3 * P
+            m2, how = _m2_min(f, m1), "minimum companion mass"
+    mt = (m1 or 1.0) + (m2 or 0)
+    a = (mt * (P / 365.25) ** 2) ** (1 / 3)
+    pl = next((q["name"] for q in planets if q.get("per") and q["per"][0] and abs(q["per"][0] / P - 1) < 0.05), None)
+    return dict(src=src, kind=kind, P=v(P, 5), e=v(e, 3) if e is not None else None,
+                K1=v(K1, 4) if K1 and np.isfinite(K1) else None,
+                m2=v(m2, 3) if m2 else None, m2how=how if m2 else None,
+                a=v(a, 3), aHow=how if m1 else "1 Msun assumed", planet=pl)
+
+
+def add_close_binaries(systems, old):
+    """Gaia DR3 two-body orbits (gaiadr3.nss_two_body_orbit, ESA archive) and SB9
+    (VizieR B/sb9, on a mirror) for every host. Hosts are matched to Gaia DR3 by
+    position (60 arcsec cone, both J2000 and J2016 positions within 3 arcsec) and
+    G magnitude (|dG| < 0.5 when the archive gives one); to SB9 within 5 arcsec.
+    Keeps the previous file's values for a source that cannot be reached."""
+    prev = {}
+    if isinstance(old, dict):
+        for s_ in old.get("systems", []):
+            if s_["star"].get("close") is not None:
+                prev[s_["star"]["name"]] = s_["star"]["close"]
+    T = [s_ for s_ in systems if s_["star"].get("radeg") is not None and s_["star"].get("decdeg") is not None]
+    got = {s_["star"]["name"]: [] for s_ in T}
+    ok_gaia = ok_sb9 = False
+
+    # ---- Gaia DR3 ----
+    try:
+        import pyvo
+        from astropy.table import Table
+        svc = pyvo.dal.TAPService("https://gea.esac.esa.int/tap-server/tap")
+        up = Table(dict(q=np.arange(len(T)), ra=[float(t["star"]["radeg"]) for t in T],
+                        dec=[float(t["star"]["decdeg"]) for t in T],
+                        g=[float(t["star"]["gmag"]) if t["star"].get("gmag") is not None else -99.0 for t in T]))
+        q = ("SELECT t.q, g.source_id, g.ra, g.dec, g.pmra, g.pmdec, g.phot_g_mean_mag, g.non_single_star "
+             "FROM tap_upload.t AS t JOIN gaiadr3.gaia_source AS g ON 1=CONTAINS(POINT('ICRS', g.ra, g.dec), "
+             "CIRCLE('ICRS', t.ra, t.dec, 60.0/3600.0)) "
+             "WHERE (t.g < -50 AND g.phot_g_mean_mag < 17) OR ABS(g.phot_g_mean_mag - t.g) < 0.5")
+        cand = svc.run_async(q, uploads={"t": up}, maxrec=2000000).to_table().to_pandas()
+        print("Gaia candidates:", len(cand))
+        cand = cand.merge(up.to_pandas(), on="q", suffixes=("", "_t"))
+        cosd = np.cos(np.radians(cand.dec))
+        pmra, pmde = cand.pmra.fillna(0), cand.pmdec.fillna(0)
+        r16 = np.hypot((cand.ra - cand.ra_t) * cosd, cand.dec - cand.dec_t) * 3600
+        r00 = np.hypot((cand.ra - pmra * 16 / 3.6e6 / cosd - cand.ra_t) * cosd,
+                       cand.dec - pmde * 16 / 3.6e6 - cand.dec_t) * 3600
+        cand["r"] = np.minimum(r16, r00)
+        cand = cand[cand.r < 3].sort_values(["q", "r"]).drop_duplicates("q")
+        ids = cand[cand.non_single_star > 0].source_id.astype("int64").tolist()
+        print("Gaia matches:", len(cand), "flagged non-single:", len(ids))
+        orb = pd.DataFrame()
+        if ids:
+            orb = svc.run_async("SELECT * FROM gaiadr3.nss_two_body_orbit WHERE source_id IN (" +
+                                ",".join(map(str, ids)) + ")", maxrec=200000).to_table().to_pandas()
+        print("Gaia NSS orbits:", len(orb), list(orb.columns)[:40])
+        for c in orb.columns:
+            if orb[c].dtype == object: orb[c] = orb[c].map(lambda x: x.decode() if isinstance(x, bytes) else x)
+        q2sid = dict(zip(cand.q, cand.source_id.astype("int64")))
+        for qi, t in enumerate(T):
+            sid = q2sid.get(qi)
+            if sid is None: continue
+            t["star"]["gaia"] = str(sid)
+            for _, r in orb[orb.source_id == sid].iterrows():
+                kind = str(r.get("nss_solution_type", "")).strip()
+                rec = _orbit("Gaia DR3", kind, r.get("period"), r.get("eccentricity"),
+                             r.get("semi_amplitude_primary"), r.get("semi_amplitude_secondary"),
+                             (t["star"].get("mass") or [None])[0], t["planets"])
+                if rec: got[t["star"]["name"]].append(rec)
+        ok_gaia = True
+    except Exception as e:
+        print(f"Gaia DR3 query failed: {e}", file=sys.stderr)
+
+    # ---- SB9 ----
+    try:
+        from astroquery.vizier import Vizier
+        main = orbs = None
+        for srv in ["vizier.cfa.harvard.edu", "vizier.idia.ac.za", "vizier.nao.ac.jp", "vizier.cds.unistra.fr"]:
+            try:
+                viz = Vizier(columns=["**"], row_limit=-1, timeout=300, vizier_server=srv)
+                cats = viz.get_catalogs("B/sb9")
+                names = [c.meta.get("name", "") for c in cats]
+                print(f"SB9 from {srv}: tables {names}")
+                for c in cats:
+                    df = c.to_pandas()
+                    if "Per" in df.columns: orbs = df
+                    elif "RAJ2000" in df.columns or "_RA" in df.columns: main = df
+                if main is not None and orbs is not None: break
+            except Exception as e:
+                print(f"SB9 on {srv} failed: {e}", file=sys.stderr)
+        if main is None or orbs is None: raise RuntimeError("SB9 tables not found")
+        print("SB9 main", len(main), list(main.columns), "orbits", len(orbs), list(orbs.columns))
+        for df in (main, orbs):
+            for c in df.columns:
+                if df[c].dtype == object: df[c] = df[c].map(lambda x: x.decode() if isinstance(x, bytes) else x)
+        from astropy.coordinates import SkyCoord
+        import astropy.units as u
+        rc = "RAJ2000" if "RAJ2000" in main.columns else "_RA"; dc = "DEJ2000" if "DEJ2000" in main.columns else "_DE"
+        sc = SkyCoord(main[rc], main[dc], unit=(u.hourangle, u.deg)) if main[rc].dtype == object \
+             else SkyCoord(main[rc].values * u.deg, main[dc].values * u.deg)
+        hc = SkyCoord([float(t["star"]["radeg"]) for t in T] * u.deg, [float(t["star"]["decdeg"]) for t in T] * u.deg)
+        idx, sep, _ = hc.match_to_catalog_sky(sc)
+        col = lambda *n: next((c for c in n if c in orbs.columns), None)
+        cP, ce, cK1, cK2 = col("Per"), col("e"), col("K1"), col("K2")
+        n = 0
+        for qi, t in enumerate(T):
+            if sep[qi].arcsec > 5: continue
+            seq = main.iloc[idx[qi]]["Seq"]
+            rows = orbs[orbs.Seq == seq]
+            if rows.empty: continue
+            r = rows.iloc[-1]  # latest orbit for this system
+            rec = _orbit("SB9", "SB2" if cK2 and pd.notna(r[cK2]) else "SB1", r[cP],
+                         r[ce] if ce else None, r[cK1] if cK1 else None, r[cK2] if cK2 else None,
+                         (t["star"].get("mass") or [None])[0], t["planets"])
+            if rec:
+                rec["sb9"] = int(seq); got[t["star"]["name"]].append(rec); n += 1
+        print("SB9 matches with orbits:", n)
+        ok_sb9 = True
+    except Exception as e:
+        print(f"SB9 query failed: {e}", file=sys.stderr)
+
+    for t in T:
+        nm = t["star"]["name"]
+        recs = got[nm]
+        if not ok_gaia: recs += [r for r in prev.get(nm, []) if r.get("src") == "Gaia DR3"]
+        if not ok_sb9: recs += [r for r in prev.get(nm, []) if r.get("src") == "SB9"]
+        t["star"]["close"] = sorted(recs, key=lambda r: r["P"]) if (ok_gaia or ok_sb9 or nm in prev) else None
+    multi = [t for t in T if (t["star"].get("snum") or 1) >= 2]
+    stellar = lambda t: any(not r.get("planet") for r in (t["star"].get("close") or []))
+    print(f"Close orbits: {sum(stellar(t) for t in T)} hosts with a non-planet orbit "
+          f"({sum(stellar(t) for t in multi)} of {len(multi)} multi-star hosts; "
+          f"{sum(stellar(t) for t in multi if not t['star'].get('comp'))} of those without a WDS pair)")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--csv", help="use a downloaded PS table instead of querying TAP")
@@ -292,6 +451,7 @@ def main():
     old = json.loads(out.read_text()) if out.exists() else None
     if not a.no_wds:
         add_companions(systems, old)
+        add_close_binaries(systems, old)
     nplan = sum(len(s["planets"]) for s in systems)
     print(f"{nrows} rows -> {len(systems)} systems, {nplan} planets")
 
