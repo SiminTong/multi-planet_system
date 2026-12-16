@@ -18,6 +18,8 @@ Rules (same as the first version of the page):
   * Missing radius or mass: Chen & Kipping (2017) mean mass-radius relation
     ("mr"). Mass is not estimated from radius for R above the giant break.
   * Missing eccentricity is left missing; the page draws such orbits as circles.
+  * "added": the earliest release date of any of a planet's rows, i.e. when it first appeared in
+    the archive; a system's is that of its first planet.
   * Orbital phase: one ephemeris per planet, taken from a single solution so that
     the reference time and the period belong together. Preference: the default
     row's transit mid-time (pl_tranmid), else the most recent row with a transit
@@ -160,6 +162,10 @@ def build(df):
                           src="default" if r._def else "other",
                           ref=None if r._def else ref(r.pl_refname))
 
+    # first date each planet appeared in the archive (earliest release date of any of its rows)
+    rel = pd.to_datetime(allp.releasedate, errors="coerce")
+    first = rel.groupby(allp.pl_name).min()
+
     systems = []
     for h, g in D.reset_index().groupby("hostname"):
         r0 = g.iloc[0]
@@ -183,9 +189,12 @@ def build(df):
                 ttv=int(r.ttv_flag) if pd.notna(r.ttv_flag) else 0,
                 controv=int(r.pl_controv_flag) if pd.notna(r.pl_controv_flag) else 0,
                 w=ve(r, "pl_orblper"), inc=ve(r, "pl_orbincl"), eph=eph.get(n),
+                added=first[n].strftime("%Y-%m-%d") if n in first.index and pd.notna(first[n]) else None,
                 ref=ref(r.pl_refname), upd=txt(str(r.rowupdate)) if pd.notna(r.rowupdate) else None,
                 src={c.replace("pl_", ""): src[(n, c)] for c in PLF if (n, c) in src}))
         pls.sort(key=lambda p: p["a"][0] if p["a"] else 1e9)
+        ad = [p["added"] for p in pls if p["added"]]
+        star["added"] = min(ad) if ad else None
         systems.append(dict(star=star, planets=pls))
     return systems, len(df)
 
