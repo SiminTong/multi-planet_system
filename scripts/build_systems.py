@@ -315,10 +315,9 @@ def _orbit(src, kind, P, e, K1, K2, m1, planets):
 
 
 def add_close_binaries(systems, old):
-    """Gaia DR3 two-body orbits (gaiadr3.nss_two_body_orbit, ESA archive) and SB9
-    (VizieR B/sb9, on a mirror) for every host. Hosts are matched to Gaia DR3 by
-    position (within 3 arcsec at J2000 or J2016, from a 10 arcsec cone) and
-    G magnitude (|dG| < 0.5 when the archive gives one); to SB9 within 10 arcsec.
+    """Gaia DR3 two-body orbits (VizieR I/357, Gaia DR3 Part 3) and SB9 (VizieR B/sb9),
+    on a VizieR mirror, for every host. Hosts are matched to Gaia DR3 within 3 arcsec
+    and to SB9 within 10 arcsec.
     Keeps the previous file's values for a source that cannot be reached."""
     prev = {}
     if isinstance(old, dict):
@@ -329,58 +328,44 @@ def add_close_binaries(systems, old):
     got = {s_["star"]["name"]: [] for s_ in T}
     ok_gaia = ok_sb9 = False
 
-    # ---- Gaia DR3 ----
+    # ---- Gaia DR3 two-body orbits, from VizieR I/357 (Gaia DR3 Part 3, non-single stars) ----
     try:
-        from astropy.table import Table
-        from astroquery.gaia import Gaia
-        import tempfile
-        Gaia.ROW_LIMIT = -1
-        up = Table(dict(hid=np.arange(len(T), dtype=np.int32),
-                        hra=np.array([float(t["star"]["radeg"]) for t in T]),
-                        hdec=np.array([float(t["star"]["decdeg"]) for t in T]),
-                        hg=np.array([float(t["star"]["gmag"]) if t["star"].get("gmag") is not None else -99.0 for t in T])))
-        q = ("SELECT h.hid, s.source_id, s.ra, s.dec, s.pmra, s.pmdec, s.phot_g_mean_mag, s.non_single_star "
-             "FROM tap_upload.hosts AS h JOIN gaiadr3.gaia_source AS s ON 1=CONTAINS(POINT('ICRS', s.ra, s.dec), "
-             "CIRCLE('ICRS', h.hra, h.hdec, 0.0027778))")
-        parts = []
-        for b in range(0, len(up), 1000):
-            vot = tempfile.NamedTemporaryFile(suffix=".xml", delete=False).name
-            up[b:b + 1000].write(vot, format="votable", overwrite=True)
-            parts.append(Gaia.launch_job_async(q, upload_resource=vot, upload_table_name="hosts").get_results().to_pandas())
-            print(f"Gaia batch {b // 1000 + 1}: {len(parts[-1])} rows")
-        cand = pd.concat(parts, ignore_index=True)
-        print("Gaia candidates:", len(cand))
-        cand = cand.rename(columns={"hid": "q"}).merge(
-            up.to_pandas().rename(columns={"hid": "q", "hra": "ra_t", "hdec": "dec_t"}), on="q")
-        cand = cand[(cand.hg < -50) | ((cand.phot_g_mean_mag - cand.hg).abs() < 0.5)]
-        cosd = np.cos(np.radians(cand.dec))
-        pmra, pmde = cand.pmra.fillna(0), cand.pmdec.fillna(0)
-        r16 = np.hypot((cand.ra - cand.ra_t) * cosd, cand.dec - cand.dec_t) * 3600
-        r00 = np.hypot((cand.ra - pmra * 16 / 3.6e6 / cosd - cand.ra_t) * cosd,
-                       cand.dec - pmde * 16 / 3.6e6 - cand.dec_t) * 3600
-        cand["r"] = np.minimum(r16, r00)
-        cand = cand[cand.r < 3].sort_values(["q", "r"]).drop_duplicates("q")
-        ids = cand[cand.non_single_star > 0].source_id.astype("int64").tolist()
-        print("Gaia matches:", len(cand), "flagged non-single:", len(ids))
-        orb = pd.DataFrame()
-        if ids:
-            orb = Gaia.launch_job_async("SELECT * FROM gaiadr3.nss_two_body_orbit WHERE source_id IN (" +
-                                        ",".join(map(str, ids)) + ")").get_results().to_pandas()
-        print("Gaia NSS orbits:", len(orb), list(orb.columns)[:40])
-        for c in orb.columns:
-            if orb[c].dtype == object: orb[c] = orb[c].map(lambda x: x.decode() if isinstance(x, bytes) else x)
-        q2sid = dict(zip(cand.q, cand.source_id.astype("int64")))
-        for qi, t in enumerate(T):
-            sid = q2sid.get(qi)
-            if sid is None: continue
-            t["star"]["gaia"] = str(sid)
-            for _, r in orb[orb.source_id == sid].iterrows():
-                kind = str(r.get("nss_solution_type", "")).strip()
-                fl = lambda x: float(x) if x is not None and pd.notna(x) else None
-                rec = _orbit("Gaia DR3", kind, fl(r.get("period")), fl(r.get("eccentricity")),
-                             fl(r.get("semi_amplitude_primary")), fl(r.get("semi_amplitude_secondary")),
+        from astroquery.vizier import Vizier
+        from astropy.coordinates import SkyCoord
+        import astropy.units as u
+        hc = SkyCoord(np.array([float(t["star"]["radeg"]) for t in T]) * u.deg,
+                      np.array([float(t["star"]["decdeg"]) for t in T]) * u.deg)
+        res = None
+        for srv in ["vizier.cfa.harvard.edu", "vizier.idia.ac.za", "vizier.nao.ac.jp", "vizier.cds.unistra.fr"]:
+            try:
+                viz = Vizier(columns=["**", "+_r"], row_limit=-1, timeout=600, vizier_server=srv)
+                res = viz.query_region(hc, radius=5 * u.arcsec, catalog="I/357")
+                print(f"Gaia I/357 from {srv}: {[(k, len(res[k])) for k in res.keys()]}")
+                break
+            except Exception as e:
+                print(f"Gaia I/357 on {srv} failed: {e}", file=sys.stderr)
+        if res is None: raise RuntimeError("I/357 unavailable")
+        for key in res.keys():
+            df = res[key].to_pandas()
+            print(f"  {key} columns: {list(df.columns)}")
+            if "Per" not in df.columns or "_q" not in df.columns: continue
+            for c in df.columns:
+                if df[c].dtype == object: df[c] = df[c].map(lambda x: x.decode() if isinstance(x, bytes) else x)
+            col = lambda *n: next((c for c in n if c in df.columns), None)
+            ce, cK1, cK2, cid, ct = col("ecc", "e"), col("K1"), col("K2"), col("Source", "DR3Name"), col("Solution", "SolType", "NSSmodel")
+            fl = lambda x: float(x) if x is not None and pd.notna(x) else None
+            df = df.sort_values("_r").drop_duplicates(["_q"] + ([cid] if cid else []))
+            for _, r in df.iterrows():
+                t = T[int(r["_q"]) - 1]
+                if r["_r"] > 3: continue
+                kind = str(r[ct]).strip() if ct else key.split("/")[-1]
+                rec = _orbit("Gaia DR3", kind, fl(r["Per"]), fl(r[ce]) if ce else None,
+                             fl(r[cK1]) if cK1 else None, fl(r[cK2]) if cK2 else None,
                              (t["star"].get("mass") or [None])[0], t["planets"])
-                if rec: got[t["star"]["name"]].append(rec)
+                if rec:
+                    if cid: t["star"]["gaia"] = str(r[cid])
+                    if not any(abs(x["P"] - rec["P"]) / rec["P"] < 0.01 and x["src"] == "Gaia DR3" for x in got[t["star"]["name"]]):
+                        got[t["star"]["name"]].append(rec)
         ok_gaia = True
     except Exception as e:
         import traceback; traceback.print_exc(); print(f"Gaia DR3 query failed: {e}", file=sys.stderr)
