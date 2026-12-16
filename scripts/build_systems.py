@@ -214,21 +214,34 @@ def add_companions(systems, old):
     targets = [s_ for s_ in systems if (s_["star"].get("snum") or 1) >= 2
                and s_["star"].get("radeg") is not None and s_["star"].get("decdeg") is not None]
     try:
-        from astroquery.vizier import Vizier
-        from astropy.coordinates import SkyCoord
-        import astropy.units as u
-        viz = Vizier(columns=["**", "+_r"], row_limit=-1, timeout=900)
-        coords = SkyCoord(ra=[t["star"]["radeg"] for t in targets] * u.deg,
-                          dec=[t["star"]["decdeg"] for t in targets] * u.deg)
-        res = viz.query_region(coords, radius=20 * u.arcsec, catalog="B/wds/wds")
-        tab = res[0].to_pandas() if len(res) else pd.DataFrame()
-        print("WDS columns:", list(tab.columns))
-        print("WDS rows:", len(tab))
+        import pyvo
+        from astropy.table import Table
+        svc = pyvo.dal.TAPService("https://tapvizier.cds.unistra.fr/TAPVizieR/tap")
+        try:
+            cols = svc.run_sync('SELECT TOP 1 * FROM "B/wds/wds"').to_table().colnames
+            print("WDS columns:", cols)
+        except Exception as e:
+            print("WDS column probe failed:", e, file=sys.stderr); cols = []
+        ra_c = next((c for c in ("RAJ2000", "_RAJ2000", "RAdeg", "ra") if c in cols), "RAJ2000")
+        de_c = next((c for c in ("DEJ2000", "_DEJ2000", "DEdeg", "dec") if c in cols), "DEJ2000")
+        up = Table(dict(q=list(range(1, len(targets) + 1)),
+                        ra=[float(t["star"]["radeg"]) for t in targets],
+                        dec=[float(t["star"]["decdeg"]) for t in targets]))
+        q = (f'SELECT t.q AS "_q", w.*, DISTANCE(POINT(\'ICRS\', w."{ra_c}", w."{de_c}"), '
+             f'POINT(\'ICRS\', t.ra, t.dec))*3600 AS "_r" '
+             f'FROM "B/wds/wds" AS w JOIN TAP_UPLOAD.t AS t ON 1=CONTAINS('
+             f'POINT(\'ICRS\', w."{ra_c}", w."{de_c}"), CIRCLE(\'ICRS\', t.ra, t.dec, 20.0/3600.0))')
+        tab = svc.run_sync(q, uploads={"t": up}, maxrec=200000).to_table().to_pandas()
+        print("WDS rows:", len(tab), "columns:", list(tab.columns))
     except Exception as e:
         print(f"WDS query failed ({e}); keeping previous companions", file=sys.stderr)
         for t in targets:
             if t["star"]["name"] in prev: t["star"]["comp"] = prev[t["star"]["name"]]
         return
+    tab.columns = [c.decode() if isinstance(c, bytes) else c for c in tab.columns]
+    for c in tab.columns:
+        if tab[c].dtype == object:
+            tab[c] = tab[c].map(lambda x: x.decode() if isinstance(x, bytes) else x)
     col = lambda *names: next((c for c in names if c in tab.columns), None)
     cq, cr, cid, ccomp = col("_q"), col("_r"), col("WDS"), col("Comp")
     csep, cpa, cyr, cdisc = col("sep2", "sep"), col("pa2", "pa"), col("Obs2", "obs2"), col("Disc")
