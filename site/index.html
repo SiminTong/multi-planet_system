@@ -108,8 +108,9 @@ main{display:grid;grid-template-columns:260px 1fr 330px;height:calc(100% - 59px)
         <span>Distance</span>
         <span class="seg"><button id="lin">linear</button><button id="log">log</button></span>
         <span>Planet size</span><input id="psz" type="range" min="0.4" max="4" step="0.1" value="1">
-        <button id="play">❚❚ pause</button>
-        <span>Speed</span><input id="spd" type="range" min="-1" max="2" step="0.1" value="0">
+        <button id="play" class="on">▶ play</button>
+        <span class="lg">Date <input id="sdate" type="date" style="background:#0a0f19;color:var(--txt);border:1px solid #26344f;border-radius:5px;padding:2px 4px;font-size:12px;color-scheme:dark"></span><button id="snow">now</button><span id="sclock" style="font-variant-numeric:tabular-nums;color:#c3cee0;min-width:122px"></span>
+        <input title="Animation speed" id="spd" type="range" min="-1" max="2" step="0.1" value="0">
         <button id="lbl" class="on">labels</button>
       </div>
       <div class="legend" id="legend"></div>
@@ -140,7 +141,8 @@ const byName={};DATA.forEach(s=>byName[s.star.name]=s);
 $('#hstats').textContent=`${DATA.length.toLocaleString()} systems · ${DATA.reduce((a,s)=>a+s.planets.length,0).toLocaleString()} planets`;
 
 /* ---------- state ---------- */
-let cur=null, sel=null, mode='lin', psz=1, playing=true, speed=1, labels=true, t0=performance.now(), simT=0, lastF=performance.now();
+const JDnow=()=>Date.now()/864e5+2440587.5, jd2str=j=>new Date((j-2440587.5)*864e5).toISOString().slice(0,16).replace('T',' ')+' UTC';
+let cur=null, sel=null, mode='lin', psz=1, playing=false, speed=1, labels=true, simJD=JDnow(), lastF=performance.now();
 let sortBy='name', nTest=()=>true, starF='any', eccOnly=false;
 // planet-count expression: "2", "1-3", ">=2", ">2", "<=3", "<3" (also ≥ ≤), comma-separated for several; empty = all
 function parseN(str){
@@ -268,15 +270,39 @@ function drawStrip(s){
   t.textContent=`star and planets share one scale · 1 R⊕ = ${k.toFixed(2)} px`;
 }
 
+/* orbital phase from the archive ephemeris.
+   Screen convention: Earth is straight down (+y). RV convention for omega (argument of
+   periastron of the star's orbit, as most fits report): conjunction/transit when the
+   true anomaly f = 90° - omega. Placing periastron at screen angle omega puts the planet
+   straight below the star (towards Earth) at transit. */
+const D2R=Math.PI/180;
+function phaseOf(p,s){
+  if(p._ph)return p._ph;
+  const e=ecc(p),E=p.eph,om=E?.w??p.w?.[0]??null,hw=hash(p.name)*2*Math.PI;
+  const P=E?.p||p.per?.[0]||365.25*Math.sqrt(p.a[0]**3/(s.star.mass?.[0]||1));
+  const n=2*Math.PI/P;let r;
+  if(E&&E.kind==='tran'&&(e===0||om!=null)){
+    const w=(om??90)*D2R,f=Math.PI/2-w,Ea=2*Math.atan(Math.sqrt((1-e)/(1+e))*Math.tan(f/2)),Mt=Ea-e*Math.sin(Ea);
+    r={known:true,how:'tran',w,Mof:t=>Mt+n*(t-E.t0)};
+  }else if(E&&E.kind==='peri'&&om!=null){
+    r={known:true,how:'peri',w:om*D2R,Mof:t=>n*(t-E.t0)};
+  }else if(E&&E.kind==='peri'){
+    r={known:'phase',how:'peri',w:hw,Mof:t=>n*(t-E.t0)};
+  }else{
+    const M0=hash(p.name+'M')*2*Math.PI;
+    r={known:false,how:E?E.kind+'-no-w':'none',w:om!=null?om*D2R:hw,Mof:t=>M0+n*(t-2461000)};
+  }
+  r.P=P;return p._ph=r;
+}
 let O={};      // orbit-view geometry
 function drawOrbit(s){
   orbit.innerHTML='';setStarVars(orbit,s);
-  const W=orbit.clientWidth,H=orbit.clientHeight,cx=W/2,cy=H/2;
-  starfield(orbit,W,H,hash(s.star.name),Math.round(W*H/2500));
+  const W=orbit.clientWidth,H0=orbit.clientHeight,ctlH=(document.querySelector('.ctl')?.offsetHeight||40)+16,H=Math.max(200,H0-ctlH),cx=W/2,cy=H/2;
+  starfield(orbit,W,H0,hash(s.star.name),Math.round(W*H0/2500));
   const ps=s.planets.filter(p=>p.a&&p.a[0]>0);
   if(!ps.length){el('circle',{cx,cy,r:45,fill:'url(#glow)'},orbit);const sg=el('circle',{cx,cy,r:13,fill:'url(#starG)',filter:'url(#gran)'},orbit);bindHit(sg,{type:'star',s},s.star.name);
     const t=el('text',{x:cx,y:cy+48,'text-anchor':'middle',fill:'#8a97ad','font-size':12},orbit);t.textContent='No orbital distance or period in the table, so no orbit can be drawn';O={};$('#legend').style.display='none';return}
-  const Rview=Math.min(W,H)/2-34;
+  const Rview=Math.min(W,H)/2-30;
   const starPx=Math.max(7,Math.min(26,14*Math.sqrt(s.star.rad?.[0]||1)));
   const apo=ps.map(p=>p.a[0]*(1+ecc(p))), peri=ps.map(p=>p.a[0]*(1-ecc(p)));
   const rmax=Math.max(...apo), rmin=Math.min(...peri);
@@ -303,11 +329,16 @@ function drawOrbit(s){
   // orbits
   const og=el('g',{},orbit);
   ps.forEach(p=>{
-    const e=ecc(p),a=p.a[0],w=hash(p.name)*2*Math.PI;let d='';
+    const e=ecc(p),a=p.a[0],w=phaseOf(p,s).w;let d='';
     for(let j=0;j<=180;j++){const nu=j/180*2*Math.PI,rr=a*(1-e*e)/(1+e*Math.cos(nu)),R=map(rr),x=cx+R*Math.cos(nu+w),y=cy+R*Math.sin(nu+w);d+=(j?'L':'M')+x.toFixed(1)+' '+y.toFixed(1)}
     const path=el('path',{d,fill:'none',stroke:sel&&sel.p===p?'#f3b33d':'#3d4f6e','stroke-width':sel&&sel.p===p?1.6:1,'stroke-dasharray':p.e&&p.e[0]!=null?'':'4 4'},og);
     const hitp=el('path',{d,fill:'none',stroke:'transparent','stroke-width':8},og);bindHit(hitp,{type:'planet',p},p.name);
   });
+  // direction to Earth
+  if(ps.some(p=>phaseOf(p,s).known===true)){const eg=el('g',{},orbit),y2=Math.min(H+6,cy+Rview+24);
+    el('line',{x1:cx,y1:cy+starPx+4,x2:cx,y2:y2-12,stroke:'#6fb7ff','stroke-opacity':.45,'stroke-dasharray':'3 4'},eg);
+    el('path',{d:`M${cx-4},${y2-14} L${cx},${y2-6} L${cx+4},${y2-14}`,fill:'none',stroke:'#6fb7ff','stroke-opacity':.7},eg);
+    const t=el('text',{x:cx+8,y:y2-8,fill:'#6fb7ff','fill-opacity':.8,'font-size':11},eg);t.textContent='to Earth'}
   // star
   const sgp=el('g',{},orbit);
   el('circle',{cx,cy,r:starPx*3.2,fill:'url(#glow)'},sgp);
@@ -322,7 +353,8 @@ function drawOrbit(s){
     if(sel&&sel.p===p)el('circle',{cx:0,cy:0,r:R+4,fill:'none',stroke:'var(--acc)','stroke-width':1.6},g);
     let lab=null;if(labels){lab=el('text',{x:R+4,y:-R-2,fill:'#c3cee0','font-size':11,'paint-order':'stroke',stroke:'#05070d','stroke-width':3},g);lab.textContent=letter(p)}
     bindHit(g,{type:'planet',p},`${p.name}${p.r?` · ${fmt(p.r[0])} R⊕`:''}`);
-    O.items.push({p,g,e:ecc(p),a:p.a[0],w:hash(p.name)*2*Math.PI,M0:hash(p.name+'M')*2*Math.PI,P:p.per?.[0]||365.25*Math.sqrt(p.a[0]**3/(s.star.mass?.[0]||1))});
+    const ph=phaseOf(p,s);if(ph.known!==true)g.setAttribute('opacity','.5');
+    O.items.push({p,g,e:ecc(p),a:p.a[0],...ph});
   });
   const miss=s.planets.length-ps.length;
   if(miss){const t=el('text',{x:12,y:20,fill:'#8a97ad','font-size':11},orbit);t.textContent=`${miss} planet(s) without orbital distance not drawn`}
@@ -332,12 +364,12 @@ function drawOrbit(s){
   const cls=[...new Set(s.planets.map(pclass))];
   $('#legend').style.display='';
   $('#legend').innerHTML=cls.map(c=>`<div><b style="background:${c==='giant'?'linear-gradient(#e7c79a,#b98a5c,#ecd2a6)':PCOL[c]}"></b>${PNAME[c]}</div>`).join('')+
-   `<details style="margin-top:5px"><summary style="cursor:pointer">About this view</summary>Planets to scale with each other (1 R⊕ = ${kp.toFixed(2)} px); star not to scale here. Orbits: ellipses with the star at the focus; dashed = no eccentricity in table (circular assumed). Orientation (ω) is not in the table and is arbitrary. Positions animate with Kepler’s equation from each period; starting phases are arbitrary.</details>`;
+   `<details style="margin-top:5px"><summary style="cursor:pointer">About this view</summary>Planets to scale with each other (1 R⊕ = ${kp.toFixed(2)} px); star not to scale here. Orbits: ellipses with the star at the focus; dashed = no eccentricity in table (circular assumed). Positions are computed for the date shown, with Kepler’s equation, from each planet’s transit mid-time or time of periastron and its period; the argument of periastron ω sets the orbit’s orientation relative to the direction to Earth (down). Faded planets have no usable phase reference in the table, so their position (and, without ω, their orbit’s orientation) is arbitrary. Mutual inclinations are not shown.</details>`;
 }
 function place(){
   if(!O.items)return;
   for(const it of O.items){
-    const M=(it.M0+2*Math.PI*simT/it.P)%(2*Math.PI),E=kepler(M,it.e);
+    const M=((it.Mof(simJD)%(2*Math.PI))+2*Math.PI)%(2*Math.PI),E=kepler(M,it.e);
     const nu=2*Math.atan2(Math.sqrt(1+it.e)*Math.sin(E/2),Math.sqrt(1-it.e)*Math.cos(E/2));
     const rr=it.a*(1-it.e*Math.cos(E)),R=O.map(rr);
     it.g.setAttribute('transform',`translate(${(O.cx+R*Math.cos(nu+it.w)).toFixed(2)},${(O.cy+R*Math.sin(nu+it.w)).toFixed(2)})`);
@@ -345,7 +377,8 @@ function place(){
 }
 function loop(now){
   const dt=(now-lastF)/1000;lastF=now;
-  if(playing&&O.Pmin){simT+=dt*O.Pmin/6*speed}   // innermost planet: one orbit per ~6 s at speed 1
+  if(playing&&O.Pmin){simJD+=dt*O.Pmin/6*speed}   // innermost planet: one orbit per ~6 s at speed 1
+  if(now-(loop.lc||0)>200){loop.lc=now;const c=$('#sclock');if(c)c.textContent=jd2str(simJD)}
   place();requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
@@ -360,6 +393,15 @@ const vE=(x,u='',d=3)=>{if(!x||x[0]==null)return'—';let s=`${fmt(x[0],d)}${u?'
   if(x[1]!=null||x[2]!=null){s+=x[1]!=null&&x[2]!=null&&Math.abs(x[1]+x[2])<1e-12?` <span class="err">± ${fmt(x[1],2)}</span>`:` <span class="err">+${fmt(x[1],2)} / ${fmt(x[2],2)}</span>`}return s};
 const row=(k,v)=>`<tr><td>${k}</td><td>${v}</td></tr>`;
 const refL=r=>r?(r[1]?`<a href="${r[1]}" target="_blank" rel="noopener">${r[0]}</a>`:r[0]):'—';
+function phaseRow(p){
+  const E=p.eph,ph=phaseOf(p,p.sys);
+  if(!E)return'none in table <span class="tag b">position arbitrary</span>';
+  const lab=E.kind==='tran'?'Transit mid-time':'Time of periastron';
+  let h=`${lab} ${E.t0.toFixed(5)} ${E.kind==='tran'?'BJD':'JD'}${E.t0e!=null?` <span class="err">± ${fmt(E.t0e,2)} d</span>`:''}<br><span class="err">P = ${fmt(E.p,8)} d${E.pe!=null?` ± ${fmt(E.pe,2)}`:''}${E.src==='other'?` · from ${E.ref?refL(E.ref):'another solution'}`:''}</span>`;
+  if(ph.known!==true)h+=E.kind==='tran'?' <span class="tag b">no ω: position arbitrary</span>':' <span class="tag b">no ω: orientation arbitrary</span>';
+  else{const N=(simJD-E.t0)/E.p,sig=Math.sqrt((E.t0e||0)**2+(N*(E.pe||0))**2);
+    h+=`<br><span class="err">on ${jd2str(simJD).slice(0,10)}: ${E.t0e==null&&E.pe==null?'uncertainty not given':sig>E.p/2?'phase unconstrained (±'+fmt(sig,2)+' d)':'± '+fmt(sig,2)+' d ('+fmt(100*sig/E.p,2)+'% of orbit)'}</span>`}
+  return h}
 function info(){
   const s=cur,st=s.star;let h='';
   const chips=`<div class="plist"><button class="${sel?.type==='star'?'on':''}" data-k="star">★ ${st.name}</button>${s.planets.map((p,i)=>`<button class="${sel?.p===p?'on':''}" data-k="${i}">${letter(p)}</button>`).join('')}</div>`;
@@ -369,6 +411,8 @@ function info(){
     ${row('Orbital period',vE(p.per,'days',5)+tag(sr.orbper))}
     ${row('Semi-major axis',vE(p.a,'AU',4)+tag(sr.orbsmax))}
     ${row('Eccentricity',p.e?vE(p.e,'',3)+tag(sr.orbeccen)+(isEcc(p)?' <span class="mult ecc">e ≥ 0.1</span>':''):'— <span class="tag b">drawn as 0</span>')}
+    ${row('Arg. of periastron ω',p.w?vE(p.w,'°',4)+tag(sr.orblper):'—')}
+    ${row('Phase reference',phaseRow(p))}
     ${row('Radius',p.r?`${vE(p.r,'R⊕')}${tag(sr.rade)}<br><span class="err">${vE(rj,'R<sub>J</sub>')}</span>`:'—')}
     ${row(p.mprov==='Msini'?'Mass (M sin i)':'Mass',p.m?`${vE(p.m,'M⊕')}${tag(sr.bmasse)}<br><span class="err">${vE(mj,'M<sub>J</sub>')}</span>`:'—')}
     ${row('Insolation',vE(p.insol,'S⊕')+tag(sr.insol))}
@@ -403,7 +447,7 @@ function info(){
 function redraw(){if(!cur)return;drawStrip(cur);drawOrbit(cur);info()}
 function select(o){sel=o;redraw()}
 function show(s,keepHash){
-  cur=s;sel={type:'star',s};simT=0;
+  cur=s;sel={type:'star',s};
   if(!keepHash)history.replaceState(null,'','#'+encodeURIComponent(s.star.name));
   renderList();redraw();
   const it=document.querySelector(`.item[data-i="${s.i}"]`);if(it)it.scrollIntoView({block:'nearest'});
@@ -413,6 +457,9 @@ $('#log').onclick=()=>{mode='log';$('#log').classList.add('on');$('#lin').classL
 $('#psz').oninput=e=>{psz=+e.target.value;drawOrbit(cur)};
 $('#spd').oninput=e=>{speed=10**(+e.target.value)};
 $('#play').onclick=()=>{playing=!playing;$('#play').textContent=playing?'❚❚ pause':'▶ play';$('#play').classList.toggle('on',!playing)};
+const syncDate=()=>{$('#sdate').value=jd2str(simJD).slice(0,10)};
+$('#snow').onclick=()=>{simJD=JDnow();syncDate();info()};
+$('#sdate').onchange=e=>{if(e.target.value){simJD=Date.parse(e.target.value+'T00:00:00Z')/864e5+2440587.5;info()}};
 $('#lbl').onclick=()=>{labels=!labels;$('#lbl').classList.toggle('on',labels);drawOrbit(cur)};
 orbit.addEventListener('click',()=>{select({type:'star',s:cur})});
 let rt;window.addEventListener('resize',()=>{clearTimeout(rt);rt=setTimeout(redraw,120)});
@@ -504,6 +551,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&ov.classList.contai
 $('#skyc').onchange=drawSky;$('#skyf').onchange=drawSky;
 window.addEventListener('resize',()=>{if(ov.classList.contains('open'))drawSky()});
 }
+$('#sdate').value=jd2str(simJD).slice(0,10);
 renderList();
 const start=byName[decodeURIComponent(location.hash.slice(1))]||byName['TRAPPIST-1']||DATA[0];
 // default to log scale for very spread-out systems

@@ -44,8 +44,14 @@ as the current file.
   tags these "alt. solution".
 - A missing semi-major axis comes from the period and stellar mass (Kepler's third law). A missing radius
   or mass comes from the Chen & Kipping (2017) mass–radius relation. Both are tagged on the page.
-- A missing eccentricity is drawn as a circular, dashed orbit. Orbit orientation (ω) and starting phases
-  are not in the table and are set arbitrarily.
+- A missing eccentricity is drawn as a circular, dashed orbit.
+- Positions on the orbit are computed for the date shown (default: now) with Kepler's equation, from one
+  ephemeris per planet: transit mid-time (`pl_tranmid`) or time of periastron (`pl_orbtper`) together with
+  the period of the same solution. The argument of periastron (`pl_orblper`, read in the radial-velocity
+  convention, i.e. conjunction at true anomaly 90° − ω) orients the orbit so that Earth is straight down.
+  Planets with no usable ephemeris, or with an eccentric orbit and no ω, are drawn faded at an arbitrary
+  position. Ephemerides are linear, so transit-timing variations and period uncertainty grow with time;
+  the planet panel shows the propagated timing uncertainty for the date shown.
 
 To rebuild the data locally from a downloaded CSV:
 
