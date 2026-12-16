@@ -275,6 +275,22 @@ function drawStrip(s){
    periastron of the star's orbit, as most fits report): conjunction/transit when the
    true anomaly f = 90° - omega. Placing periastron at screen angle omega puts the planet
    straight below the star (towards Earth) at transit. */
+/* Mutual inclination lower bound. The table gives only the inclination to the line of sight;
+   without the longitude of the ascending node the true angle psi between two orbits obeys
+   psi >= |i1 - i2| (with i folded to 0-90 deg). A planet is flagged when that bound, against
+   EVERY other planet with a measured inclination, is >= TILT deg and > NSIG combined sigma.
+   Only inclinations quoted with an uncertainty count: values without one are often fixed or assumed. */
+const TILT=5,NSIG=2;
+function tiltOf(s){
+  if(s._tilt)return s._tilt;
+  const fold=i=>{i=((i%360)+360)%360;if(i>180)i=360-i;return Math.min(i,180-i)};
+  const m=s.planets.filter(p=>p.inc&&p.inc[0]!=null&&(p.inc[1]!=null||p.inc[2]!=null)).map(p=>({p,i:fold(p.inc[0]),s:Math.max(Math.abs(p.inc[1]||0),Math.abs(p.inc[2]||0))}));
+  const out=new Map();
+  for(const a of m){const others=m.filter(b=>b!==a);if(!others.length){out.set(a.p,{alone:true});continue}
+    let best=null;for(const b of others){const d=Math.abs(a.i-b.i),sig=Math.hypot(a.s,b.s);if(!best||d<best.d)best={d,sig,q:b.p}}
+    best.flag=best.d>=TILT&&best.d>NSIG*best.sig;out.set(a.p,best)}
+  return s._tilt=out}
+const tiltCol=d=>d>=15?'#ff4d6d':'#ff6fd8';
 const D2R=Math.PI/180;
 function phaseOf(p,s){
   if(p._ph)return p._ph;
@@ -331,7 +347,7 @@ function drawOrbit(s){
   ps.forEach(p=>{
     const e=ecc(p),a=p.a[0],w=phaseOf(p,s).w;let d='';
     for(let j=0;j<=180;j++){const nu=j/180*2*Math.PI,rr=a*(1-e*e)/(1+e*Math.cos(nu)),R=map(rr),x=cx+R*Math.cos(nu+w),y=cy+R*Math.sin(nu+w);d+=(j?'L':'M')+x.toFixed(1)+' '+y.toFixed(1)}
-    const path=el('path',{d,fill:'none',stroke:sel&&sel.p===p?'#f3b33d':'#3d4f6e','stroke-width':sel&&sel.p===p?1.6:1,'stroke-dasharray':p.e&&p.e[0]!=null?'':'4 4'},og);
+    const path=el('path',{d,fill:'none',stroke:sel&&sel.p===p?'#f3b33d':(tiltOf(s).get(p)?.flag?tiltCol(tiltOf(s).get(p).d):'#3d4f6e'),'stroke-width':sel&&sel.p===p?1.6:(tiltOf(s).get(p)?.flag?1.7:1),'stroke-dasharray':p.e&&p.e[0]!=null?'':'4 4'},og);
     const hitp=el('path',{d,fill:'none',stroke:'transparent','stroke-width':8},og);bindHit(hitp,{type:'planet',p},p.name);
   });
   // direction to Earth
@@ -363,8 +379,10 @@ function drawOrbit(s){
   // legend
   const cls=[...new Set(s.planets.map(pclass))];
   $('#legend').style.display='';
+  const tl=[...tiltOf(s).values()].filter(x=>x.flag);
   $('#legend').innerHTML=cls.map(c=>`<div><b style="background:${c==='giant'?'linear-gradient(#e7c79a,#b98a5c,#ecd2a6)':PCOL[c]}"></b>${PNAME[c]}</div>`).join('')+
-   `<details style="margin-top:5px"><summary style="cursor:pointer">About this view</summary>Planets to scale with each other (1 R⊕ = ${kp.toFixed(2)} px); star not to scale here. Orbits: ellipses with the star at the focus; dashed = no eccentricity in table (circular assumed). Positions are computed for the date shown, with Kepler’s equation, from each planet’s transit mid-time or time of periastron and its period; the argument of periastron ω sets the orbit’s orientation relative to the direction to Earth (down). Faded planets have no usable phase reference in the table, so their position (and, without ω, their orbit’s orientation) is arbitrary. Mutual inclinations are not shown.</details>`;
+   (tl.length?`<div><b style="background:none;border:2px solid #ff6fd8;border-radius:2px;height:4px"></b>orbit tilted ≥ ${TILT}° from all others</div>`+(tl.some(x=>x.d>=15)?`<div><b style="background:none;border:2px solid #ff4d6d;border-radius:2px;height:4px"></b>tilted ≥ 15°</div>`:''):'')+
+   `<details style="margin-top:5px"><summary style="cursor:pointer">About this view</summary>Planets to scale with each other (1 R⊕ = ${kp.toFixed(2)} px); star not to scale here. Orbits: ellipses with the star at the focus; dashed = no eccentricity in table (circular assumed). Positions are computed for the date shown, with Kepler’s equation, from each planet’s transit mid-time or time of periastron and its period; the argument of periastron ω sets the orbit’s orientation relative to the direction to Earth (down). Faded planets have no usable phase reference in the table, so their position (and, without ω, their orbit’s orientation) is arbitrary. All orbits are drawn in one plane. The table gives each orbit’s inclination to our line of sight but not its orientation on the sky (ascending node), so the true angle between two orbits is unknown; it is at least the difference of their inclinations. Pink/red orbits differ from every other planet with a measured inclination (one quoted with an uncertainty) by at least ${TILT}° and by more than ${NSIG}σ; uncoloured orbits may still be mutually inclined.</details>`;
 }
 function place(){
   if(!O.items)return;
@@ -393,10 +411,19 @@ const vE=(x,u='',d=3)=>{if(!x||x[0]==null)return'—';let s=`${fmt(x[0],d)}${u?'
   if(x[1]!=null||x[2]!=null){s+=x[1]!=null&&x[2]!=null&&Math.abs(x[1]+x[2])<1e-12?` <span class="err">± ${fmt(x[1],2)}</span>`:` <span class="err">+${fmt(x[1],2)} / ${fmt(x[2],2)}</span>`}return s};
 const row=(k,v)=>`<tr><td>${k}</td><td>${v}</td></tr>`;
 const refL=r=>r?(r[1]?`<a href="${r[1]}" target="_blank" rel="noopener">${r[0]}</a>`:r[0]):'—';
+function tiltRow(p){
+  const t=tiltOf(p.sys).get(p);
+  if(p.sys.planets.length<2)return'— (single planet)';
+  if(!p.inc)return'unknown (no inclination in table)';
+  if(p.inc[1]==null&&p.inc[2]==null)return'not assessed (inclination has no uncertainty; such values are often fixed or assumed)';
+  if(!t||t.alone)return'unknown (no other planet has a measured inclination)';
+  const d=fmt(t.d,2),q=letter(t.q);
+  if(t.flag)return`<span style="color:${tiltCol(t.d)}">≥ ${d}°</span> from every other orbit <span class="err">(closest: ${q}; lower bound, true angle may be larger)</span>`;
+  return`no clear tilt <span class="err">(Δi = ${d}°${t.sig?` ± ${fmt(t.sig,2)}°`:''} vs ${q}; orbits could still be inclined)</span>`}
 function phaseRow(p){
   const E=p.eph,ph=phaseOf(p,p.sys);
   if(!E)return'none in table <span class="tag b">position arbitrary</span>';
-  const lab=E.kind==='tran'?'Transit mid-time':'Time of periastron';
+  const lab=E.kind==='tran'?(p.method==='Transit'?'Transit mid-time':'Time of conjunction'):'Time of periastron';
   let h=`${lab} ${E.t0.toFixed(5)} ${E.kind==='tran'?'BJD':'JD'}${E.t0e!=null?` <span class="err">± ${fmt(E.t0e,2)} d</span>`:''}<br><span class="err">P = ${fmt(E.p,8)} d${E.pe!=null?` ± ${fmt(E.pe,2)}`:''}${E.src==='other'?` · from ${E.ref?refL(E.ref):'another solution'}`:''}</span>`;
   if(ph.known!==true)h+=E.kind==='tran'?' <span class="tag b">no ω: position arbitrary</span>':' <span class="tag b">no ω: orientation arbitrary</span>';
   else{const N=(simJD-E.t0)/E.p,sig=Math.sqrt((E.t0e||0)**2+(N*(E.pe||0))**2);
@@ -413,6 +440,8 @@ function info(){
     ${row('Eccentricity',p.e?vE(p.e,'',3)+tag(sr.orbeccen)+(isEcc(p)?' <span class="mult ecc">e ≥ 0.1</span>':''):'— <span class="tag b">drawn as 0</span>')}
     ${row('Arg. of periastron ω',p.w?vE(p.w,'°',4)+tag(sr.orblper):'—')}
     ${row('Phase reference',phaseRow(p))}
+    ${row('Inclination i',p.inc?vE(p.inc,'°',4)+tag(sr.orbincl):'—')}
+    ${row('Tilt vs other orbits',tiltRow(p))}
     ${row('Radius',p.r?`${vE(p.r,'R⊕')}${tag(sr.rade)}<br><span class="err">${vE(rj,'R<sub>J</sub>')}</span>`:'—')}
     ${row(p.mprov==='Msini'?'Mass (M sin i)':'Mass',p.m?`${vE(p.m,'M⊕')}${tag(sr.bmasse)}<br><span class="err">${vE(mj,'M<sub>J</sub>')}</span>`:'—')}
     ${row('Insolation',vE(p.insol,'S⊕')+tag(sr.insol))}
