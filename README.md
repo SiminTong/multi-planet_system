@@ -52,6 +52,11 @@ as the current file.
   Planets with no usable ephemeris, or with an eccentric orbit and no ω, are drawn faded at an arbitrary
   position. Ephemerides are linear, so transit-timing variations and period uncertainty grow with time;
   the planet panel shows the propagated timing uncertainty for the date shown.
+- All orbits are drawn in one plane. The table gives each orbit's inclination to the line of sight
+  (`pl_orbincl`) but not the longitude of the ascending node, so mutual inclinations are unknown; they are
+  at least |i₁ − i₂|. An orbit is coloured (pink ≥ 5°, red ≥ 15°) when its inclination differs from every
+  other planet's in the system by at least 5° and by more than 2σ. Only inclinations quoted with an
+  uncertainty are used, since values without one are often fixed or assumed.
 
 To rebuild the data locally from a downloaded CSV:
 
