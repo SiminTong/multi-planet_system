@@ -153,7 +153,7 @@ const JDnow=()=>Date.now()/864e5+2440587.5, jd2str=j=>new Date((j-2440587.5)*864
 let cur=null, sel=null, mode='lin', psz=1, playing=false, speed=1, labels=true, simJD=JDnow(), lastF=performance.now();
 const NEWDAYS=183,ageDays=d=>d?(Date.now()-Date.parse(d+'T00:00:00Z'))/864e5:1e9,isNewD=d=>ageDays(d)<=NEWDAYS,isNew=s=>isNewD(s.star.added);
 const newBadge=s=>isNew(s)?`<span class="mult new" title="First planet added to the NASA Exoplanet Archive on ${s.star.added} (within the last 6 months)">new</span>`:'';
-let sortBy='name', nTest=()=>true, starF='any', eccOnly=false, tiltF='any';
+let sortBy='name', nTest=()=>true, starF='any', eccOnly=false, tiltF='any', newF='any';
 const sysTilt=s=>s.planets.length>1&&[...tiltOf(s).values()].some(x=>x.flag);
 const tiltBadge=s=>{if(!sysTilt(s))return'';const t=tiltOf(s),ps=s.planets.filter(p=>t.get(p)?.flag);return`<span class="mult tilt" title="Inclined orbit(s): ${ps.map(p=>`${letter(p)} (≥ ${fmt(t.get(p).d,2)}°)`).join(', ')}. Inclination differs from every other planet's by ≥ 5° and > 2σ.">inclined</span>`};
 // planet-count expression: "2", "1-3", ">=2", ">2", "<=3", "<3" (also ≥ ≤), comma-separated for several; empty = all
@@ -208,6 +208,7 @@ const list=$('#list');
 list.innerHTML=`<div class="lctl"><span class="lg">Sort <select id="sort"><option value="name">name</option><option value="n">no. planets</option><option value="dist">distance</option><option value="new">recently added</option></select></span>
   <span class="lg">Planets <input id="nplan" type="text" placeholder="all" style="width:74px;background:#0a0f19;color:var(--txt);border:1px solid var(--line);border-radius:5px;padding:3px 6px;font-size:12px" autocomplete="off"><button type="button" id="nhelp" class="qm" aria-label="Accepted formats for the planet-count filter">?</button></span>
   <span class="lg">Orbits <select id="tiltf"><option value="any">all systems</option><option value="yes">with inclined planets</option><option value="no">no inclined planets</option></select><button type="button" id="thelp" class="qm" aria-label="What counts as an inclined planet">?</button></span>
+  <span class="lg">Added <select id="newf"><option value="any">all systems</option><option value="yes">new (last 6 months)</option><option value="no">older</option></select><button type="button" id="ahelp" class="qm" aria-label="What counts as a new system">?</button></span>
   <span class="lg">Stars <select id="starf"><option value="any">any</option><option value="1">single</option><option value="m">multiple</option><option value="2">binary</option><option value="3">triple</option><option value="4">quadruple+</option></select><button type="button" id="shelp" class="qm" aria-label="What the star-count labels mean">?</button></span>
   <label style="display:flex;align-items:center;gap:4px;cursor:pointer"><input type="checkbox" id="eccf" style="accent-color:#f3b33d;margin:0">any planet e ≥ 0.1</label></div><div id="items"></div>`;
 let filtered=[];
@@ -215,7 +216,7 @@ function natural(a,b){return a.star.name.localeCompare(b.star.name,undefined,{nu
 function renderList(){
   const q=norm($('#q').value);
   const sn=s=>s.star.snum||1, okS=s=>starF==='any'||(starF==='m'?sn(s)>=2:starF==='4'?sn(s)>=4:sn(s)===+starF);
-  filtered=DATA.filter(s=>nTest(s.planets.length)&&okS(s)&&(!eccOnly||sysEcc(s))&&(tiltF==='any'||(tiltF==='yes')===sysTilt(s))&&(!q||s.key.includes(q)));
+  filtered=DATA.filter(s=>nTest(s.planets.length)&&okS(s)&&(!eccOnly||sysEcc(s))&&(tiltF==='any'||(tiltF==='yes')===sysTilt(s))&&(newF==='any'||(newF==='yes')===isNew(s))&&(!q||s.key.includes(q)));
   if(q)filtered.sort((a,b)=>(b.key.startsWith(q)-a.key.startsWith(q))||(a.key===q?-1:b.key===q?1:0)||natural(a,b));
   else if(sortBy==='n')filtered.sort((a,b)=>b.planets.length-a.planets.length||natural(a,b));
   else if(sortBy==='new')filtered.sort((a,b)=>(b.star.added||'').localeCompare(a.star.added||'')||natural(a,b));
@@ -235,10 +236,12 @@ $('#sort').onchange=e=>{sortBy=e.target.value;renderList()};
     q.addEventListener('click',e=>{e.preventDefault();t.style.display==='block'?hideH():showH()})};
   help($('#nhelp'),`<b>Number of planets in the system</b><br><code>2</code>  exactly 2<br><code>1-3</code>  1 to 3<br><code>>=2</code> or <code>≥2</code>  2 or more<br><code>>2</code>, <code><3</code>, <code><=3</code>  also work<br><code>1, 4-6</code>  commas combine conditions<br>Leave empty to show all systems. The box turns red if the text can’t be read.`);
   help($('#thelp'),`<b>Inclined planets</b><br>A planet is marked <i>inclined</i> when its orbital inclination differs from <b>every</b> other planet’s in the system by at least 5° and by more than 2σ. Its orbit is drawn pink (≥ 5°) or red (≥ 15°).<br>Only inclinations quoted with an uncertainty are used. The archive gives no ascending nodes, so this is a lower bound on the angle between orbits: systems listed under <i>no inclined planets</i> may still be misaligned, or simply lack measured inclinations.`);
+  help($('#ahelp'),`<b>New systems</b><br>A system is <i>new</i> when its first planet was added to the NASA Exoplanet Archive within the last 6 months (183 days before today). The date is the earliest release date of any of the planet’s entries in the table, which usually follows the discovery paper by days to weeks.<br>Renamed or reclassified objects can occasionally look new. New planets in systems that were already known do not make the system new; their panel shows a <i>new</i> tag instead.`);
   help($('#shelp'),`<b>Stars in the system</b><br>The labels <i>binary</i>, <i>triple</i> and <i>quadruple</i> come from the archive’s star count (<code>sy_snum</code>), which includes every known stellar companion.<br>Many are <b>wide pairs</b>, with the companion hundreds to thousands of AU away (e.g. Proxima Cen in α Cen; 55 Cnc). The table gives no separations, so a label does not mean the companion is close to the planets or that they orbit both stars.`);}
 $('#nplan').addEventListener('input',e=>{const t=parseN(e.target.value);e.target.style.borderColor=t?'':'#d9534f';if(t){nTest=t;renderList()}});
 $('#starf').onchange=e=>{starF=e.target.value;renderList()};
 $('#tiltf').onchange=e=>{tiltF=e.target.value;renderList()};
+$('#newf').onchange=e=>{newF=e.target.value;renderList()};
 $('#eccf').onchange=e=>{eccOnly=e.target.checked;renderList()};
 $('#q').addEventListener('input',renderList);
 $('#q').addEventListener('keydown',e=>{if(e.key==='Enter'&&filtered[0])show(filtered[0])});
