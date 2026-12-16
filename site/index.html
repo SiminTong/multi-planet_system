@@ -468,7 +468,7 @@ function phaseRow(p){
   return h}
 /* stellar companions from the WDS: pairs that involve the host's component letter come first */
 function hostLetter(st){const m=st.name.match(/\s([A-D])$/);return m?m[1]:'A'}
-const pairHasHost=(pair,L)=>pair.replace(/[^A-Za-z]/g,'').toUpperCase().includes(L);
+const pairHasHost=(pair,L)=>pair.replace(/[^A-Z]/g,'').includes(L);
 function compRows(st){
   if((st.snum||1)<2)return'';
   const c=st.comp;

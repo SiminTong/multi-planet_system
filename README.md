@@ -18,6 +18,12 @@ A **Colours** menu in the top bar switches between the default colours and a col
 (Paul Tol's "bright" palette, with ordered cividis-like scales on the sky map, and tilted orbits marked by
 line width and an angle label as well as colour). The choice is remembered in the browser.
 
+For multi-star hosts the star panel lists projected separations of stellar companions from the
+Washington Double Star Catalog (WDS, VizieR `B/wds/wds`, queried on a VizieR mirror while CDS Strasbourg is
+offline): the WDS system nearest the host within 20″ is matched and all its pairs out to 120″ are shown
+(last measured angle × distance). Close spectroscopic/eclipsing binaries and companions further than 2′
+away (e.g. Proxima Cen ↔ α Cen AB) are not covered.
+
 Click the star, a planet or an orbit to see its parameters. In the sidebar, hosts are labelled
 "binary", "triple" or "quadruple" from the number of stars in the system (`sy_snum`, which includes wide
 companions), "e ≥ 0.1" if any of their planets has an eccentricity of at least 0.1, and "inclined" if a planet's
