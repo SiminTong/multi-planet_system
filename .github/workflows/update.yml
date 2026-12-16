@@ -26,7 +26,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - run: pip install pandas numpy
+      - run: pip install pandas numpy astropy astroquery
 
       - name: Rebuild systems.json from the NASA Exoplanet Archive (PS table)
         if: github.event_name != 'push'

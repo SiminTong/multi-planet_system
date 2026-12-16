@@ -199,16 +199,82 @@ def build(df):
     return systems, len(df)
 
 
+def add_companions(systems, old):
+    """Projected separations of stellar companions for multi-star hosts, from the
+    Washington Double Star Catalog (WDS, VizieR B/wds/wds). For each host with
+    sy_snum >= 2, the nearest WDS system within 20 arcsec of the host is taken and
+    all its listed pairs are kept: last measured separation (arcsec), position angle,
+    epoch, and projected separation in AU (= arcsec x distance in pc).
+    If the query fails, the previous file's values are kept."""
+    prev = {}
+    if isinstance(old, dict):
+        for s_ in old.get("systems", []):
+            if s_["star"].get("comp") is not None:
+                prev[s_["star"]["name"]] = s_["star"]["comp"]
+    targets = [s_ for s_ in systems if (s_["star"].get("snum") or 1) >= 2
+               and s_["star"].get("radeg") is not None and s_["star"].get("decdeg") is not None]
+    try:
+        from astroquery.vizier import Vizier
+        from astropy.coordinates import SkyCoord
+        import astropy.units as u
+        viz = Vizier(columns=["**", "+_r"], row_limit=-1, timeout=900)
+        coords = SkyCoord(ra=[t["star"]["radeg"] for t in targets] * u.deg,
+                          dec=[t["star"]["decdeg"] for t in targets] * u.deg)
+        res = viz.query_region(coords, radius=20 * u.arcsec, catalog="B/wds/wds")
+        tab = res[0].to_pandas() if len(res) else pd.DataFrame()
+        print("WDS columns:", list(tab.columns))
+        print("WDS rows:", len(tab))
+    except Exception as e:
+        print(f"WDS query failed ({e}); keeping previous companions", file=sys.stderr)
+        for t in targets:
+            if t["star"]["name"] in prev: t["star"]["comp"] = prev[t["star"]["name"]]
+        return
+    col = lambda *names: next((c for c in names if c in tab.columns), None)
+    cq, cr, cid, ccomp = col("_q"), col("_r"), col("WDS"), col("Comp")
+    csep, cpa, cyr, cdisc = col("sep2", "sep"), col("pa2", "pa"), col("Obs2", "obs2"), col("Disc")
+    if tab.empty or cq is None or csep is None:
+        print("WDS result lacks expected columns; no companions added", file=sys.stderr)
+        return
+    n = 0
+    for qi, t in enumerate(targets, start=1):
+        rows = tab[tab[cq] == qi]
+        if rows.empty:
+            t["star"]["comp"] = []
+            continue
+        best = rows.sort_values(cr).iloc[0][cid] if cr else rows.iloc[0][cid]
+        sysrows = rows[rows[cid] == best]
+        dist = (t["star"].get("dist") or [None])[0]
+        comps = []
+        for _, r in sysrows.iterrows():
+            sep = r[csep]
+            if pd.isna(sep): continue
+            comps.append(dict(pair=(str(r[ccomp]).strip() if ccomp and pd.notna(r[ccomp]) and str(r[ccomp]).strip() else "AB"),
+                              sep=v(sep, 4), pa=v(r[cpa], 3) if cpa else None,
+                              yr=int(r[cyr]) if cyr and pd.notna(r[cyr]) else None,
+                              au=v(sep * dist, 3) if dist else None,
+                              disc=str(r[cdisc]).strip() if cdisc and pd.notna(r[cdisc]) else None))
+        comps.sort(key=lambda c: c["sep"])
+        t["star"]["comp"] = comps
+        t["star"]["wds"] = str(best).strip()
+        n += bool(comps)
+    print(f"WDS: separations for {n} of {len(targets)} multi-star hosts")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--csv", help="use a downloaded PS table instead of querying TAP")
     ap.add_argument("--out", default="site/systems.json")
+    ap.add_argument("--no-wds", action="store_true", help="skip the WDS companion lookup")
     ap.add_argument("--min-fraction", type=float, default=0.8,
                     help="refuse to write if fewer systems than this fraction of the current file")
     a = ap.parse_args()
 
     df = pd.read_csv(a.csv, comment="#", low_memory=False) if a.csv else fetch_tap()
     systems, nrows = build(df)
+    out = Path(a.out)
+    old = json.loads(out.read_text()) if out.exists() else None
+    if not a.no_wds:
+        add_companions(systems, old)
     nplan = sum(len(s["planets"]) for s in systems)
     print(f"{nrows} rows -> {len(systems)} systems, {nplan} planets")
 
